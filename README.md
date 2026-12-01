@@ -1,4 +1,4 @@
-w# RustyOS
+# RustyOS
 
 RustyOS is a lightweight hobby operating system written in Rust.
 
@@ -17,8 +17,7 @@ RustyOS is a lightweight hobby operating system written in Rust.
 - Double-buffered rendering
 - Shared memory window buffers: applications draw into their window without a
   syscall per rectangle
-- macOS style desktop chrome: menu bar, window title bars with traffic lights,
-  rounded window corners and a dock pinned to the right edge
+- Win2K style
 - PS/2 keyboard and mouse input (i8042, IRQ1/IRQ12)
 - xHCI USB host controller driver: every controller on the PCI bus is driven
   independently, with controller reset, command/event rings, scratchpad
@@ -38,6 +37,7 @@ RustyOS is a lightweight hobby operating system written in Rust.
 - Cooperative process scheduler
 - System calls
 - Basic userspace window creation and rendering
+- Ramdisk (fatfs) 
 
 ## Desktop
 
