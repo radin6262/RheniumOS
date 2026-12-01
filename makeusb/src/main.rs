@@ -877,123 +877,242 @@ impl App {
     }
 
     fn files_ui(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(8.0);
+        // Keep the file manager usable at both the normal window size and
+        // when the user narrows the installer window.
+        ui.add_space(10.0);
 
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("Additional User Files").strong());
-
-            ui.menu_button("+ Add", |ui| {
-                if ui.button("New text file…").clicked() {
-                    self.new_file = Some(NewFileDialog {
-                        name: String::new(),
-
-                        body: String::new(),
-
-                        error: String::new(),
-                    });
-                }
-
-                if ui.button("Add file from this computer…").clicked() {
-                    self.add_external_file();
-                }
+        ui.horizontal_wrapped(|ui| {
+            ui.vertical(|ui| {
+                ui.label(
+                    RichText::new("Additional User Files")
+                        .size(18.0)
+                        .strong(),
+                );
+                ui.label(
+                    RichText::new("Manage the files that will be included in the next image build.")
+                        .color(MUTED),
+                );
             });
 
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("Rebuild list").clicked() {
-                    self.reload_files();
-                }
+            ui.add_space(12.0);
 
-                ui.label(
-                    RichText::new(format!("{} files", self.files.len())).color(MUTED),
+            if ui.button("+ New text file").clicked() {
+                self.new_file = Some(NewFileDialog {
+                    name: String::new(),
+                    body: String::new(),
+                    error: String::new(),
+                });
+            }
+
+            if ui.button("Import file…").clicked() {
+                self.add_external_file();
+            }
+
+            if ui.button("Refresh").clicked() {
+                self.reload_files();
+            }
+        });
+
+        ui.add_space(8.0);
+
+        let total_size = self
+            .files
+            .iter()
+            .fold(0u64, |total, entry| total.saturating_add(entry.size));
+
+        egui::Frame::new()
+            .fill(PANEL)
+            .inner_margin(egui::Margin::symmetric(10, 7))
+            .corner_radius(5)
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        RichText::new(format!("{} files", self.files.len()))
+                            .strong()
+                            .color(ACCENT),
+                    );
+                    ui.label(RichText::new("·").color(MUTED));
+                    ui.label(
+                        RichText::new(format!("{} total", project::human_size(total_size)))
+                            .color(MUTED),
+                    );
+                    ui.label(RichText::new("·").color(MUTED));
+                    ui.label(
+                        RichText::new("Saved under files/ and packed on the next Build image")
+                            .color(MUTED),
+                    );
+                });
+            });
+
+        ui.add_space(10.0);
+
+        let available = ui.available_size();
+        let compact = available.x < 760.0;
+        let panel_height = available.y.max(220.0);
+
+        if compact {
+            // In a narrow window, stack the panels so neither becomes cramped.
+            let list_height = (panel_height * 0.38).clamp(145.0, 230.0);
+            self.file_list_panel(ui, list_height);
+            ui.add_space(10.0);
+            self.file_preview_panel(ui, (panel_height - list_height - 10.0).max(170.0));
+        } else {
+            let spacing = ui.spacing().item_spacing.x;
+            let column_width = ((available.x - spacing) * 0.5).max(220.0);
+
+            ui.horizontal(|ui| {
+                ui.allocate_ui_with_layout(
+                    egui::vec2(column_width, panel_height),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| self.file_list_panel(ui, panel_height),
                 );
+
+                ui.allocate_ui_with_layout(
+                    egui::vec2(column_width, panel_height),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| self.file_preview_panel(ui, panel_height),
+                );
+            });
+        }
+    }
+
+    fn file_list_panel(&mut self, ui: &mut egui::Ui, panel_height: f32) {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("FILES / ").strong());
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(RichText::new("Select a file to inspect it").color(MUTED).small());
             });
         });
 
-        ui.label(
-            RichText::new(
-                "These files are packed into the FAT volume the next time the image is built \
-                 (Flash → Build image). Add new ones with + Add.",
-            )
-            .color(MUTED),
-        );
+        let body_height = (panel_height - 28.0).max(110.0);
+        let files = self.files.clone();
+        let selected_file = self.selected_file;
+        let mut clicked_file = None;
 
-        ui.add_space(6.0);
-
-        ui.columns(2, |columns| {
-            columns[0].label(RichText::new("Example files").color(MUTED));
-
-            egui::Frame::new()
-                .fill(PANEL)
-                .inner_margin(egui::Margin::same(6))
-                .corner_radius(4)
-                .show(&mut columns[0], |ui| {
-                    egui::ScrollArea::vertical()
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            if self.files.is_empty() {
-                                ui.label(RichText::new("files/ is empty.").color(WARNING));
-                            }
-
-                            let files = self.files.clone();
-
+        egui::Frame::new()
+            .fill(PANEL)
+            .inner_margin(egui::Margin::same(8))
+            .corner_radius(5)
+            .show(ui, |ui| {
+                ui.set_min_height(body_height);
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .max_height(body_height)
+                    .show(ui, |ui| {
+                        if files.is_empty() {
+                            ui.add_space(24.0);
+                            ui.vertical_centered(|ui| {
+                                ui.label(RichText::new("No files yet").strong());
+                                ui.add_space(4.0);
+                                ui.label(
+                                    RichText::new("Use New text file or Import file to add content.")
+                                        .color(MUTED),
+                                );
+                            });
+                        } else {
                             for (index, entry) in files.iter().enumerate() {
-                                let selected = self.selected_file == Some(index);
+                                let selected = selected_file == Some(index);
+                                let row_height = 30.0;
+                                let width = ui.available_width();
+                                let size_width = 72.0;
+                                let name_width = (width - size_width - 8.0).max(40.0);
 
                                 ui.horizontal(|ui| {
-                                    let label = ui.add(
+                                    let response = ui.add_sized(
+                                        [name_width, row_height],
                                         egui::SelectableLabel::new(
                                             selected,
                                             RichText::new(&entry.relative).monospace(),
                                         ),
                                     );
-
-                                    if label.clicked() {
-                                        self.select_file(index);
+                                    if response.clicked() {
+                                        clicked_file = Some(index);
                                     }
+                                    response.on_hover_text(&entry.relative);
 
-                                    ui.with_layout(
+                                    ui.allocate_ui_with_layout(
+                                        egui::vec2(size_width, row_height),
                                         egui::Layout::right_to_left(egui::Align::Center),
                                         |ui| {
                                             ui.label(
                                                 RichText::new(project::human_size(entry.size))
                                                     .color(MUTED)
-                                                    .monospace(),
+                                                    .monospace()
+                                                    .small(),
                                             );
                                         },
                                     );
                                 });
                             }
-                        });
-                });
+                        }
+                    });
+            });
 
-            columns[1].label(RichText::new("Preview").color(MUTED));
+        if let Some(index) = clicked_file {
+            self.select_file(index);
+        }
+    }
 
-            egui::Frame::new()
-                .fill(PANEL)
-                .inner_margin(egui::Margin::same(6))
-                .corner_radius(4)
-                .show(&mut columns[1], |ui| {
-                    egui::ScrollArea::vertical()
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            if self.selected_file.is_none() {
-                                ui.label(
-                                    RichText::new("Select a file to preview it.").color(MUTED),
-                                );
-                            } else {
-                                ui.add(
-                                    egui::TextEdit::multiline(&mut self.preview)
-                                        .font(egui::TextStyle::Monospace)
-                                        .desired_width(f32::INFINITY)
-                                        .desired_rows(24)
-                                        .interactive(false),
-                                );
-                            }
-                        });
-                });
-        });
+    fn file_preview_panel(&mut self, ui: &mut egui::Ui, panel_height: f32) {
+        ui.label(RichText::new("PREVIEW").strong());
 
-        ui.add_space(8.0);
+        let body_height = (panel_height - 28.0).max(110.0);
+        let selected_entry = self
+            .selected_file
+            .and_then(|index| self.files.get(index))
+            .cloned();
+
+        egui::Frame::new()
+            .fill(PANEL)
+            .inner_margin(egui::Margin::same(8))
+            .corner_radius(5)
+            .show(ui, |ui| {
+                ui.set_min_height(body_height);
+
+                if let Some(entry) = selected_entry {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new(&entry.relative).strong().monospace());
+                        ui.label(
+                            RichText::new(format!("· {}", project::human_size(entry.size)))
+                                .color(MUTED),
+                        );
+                    });
+                    ui.add_space(6.0);
+                    ui.separator();
+                    ui.add_space(4.0);
+
+                    let editor_height = (body_height - 58.0).max(80.0);
+                    ui.add_sized(
+                        [ui.available_width(), editor_height],
+                        egui::TextEdit::multiline(&mut self.preview)
+                            .font(egui::TextStyle::Monospace)
+                            .desired_width(f32::INFINITY)
+                            .interactive(false),
+                    );
+
+                    if entry.size > PREVIEW_LIMIT as u64 {
+                        ui.add_space(4.0);
+                        ui.label(
+                            RichText::new(format!(
+                                "Preview limited to {}.",
+                                project::human_size(PREVIEW_LIMIT as u64)
+                            ))
+                            .color(MUTED)
+                            .small(),
+                        );
+                    }
+                } else {
+                    ui.add_space(28.0);
+                    ui.vertical_centered(|ui| {
+                        ui.label(RichText::new("Nothing selected").strong());
+                        ui.add_space(4.0);
+                        ui.label(
+                            RichText::new("Choose a file from the list to preview its contents.")
+                                .color(MUTED),
+                        );
+                    });
+                }
+            });
     }
 
     fn dialogs(&mut self, context: &egui::Context) {

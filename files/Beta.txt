@@ -1,0 +1,2 @@
+This OS is yet still an expiremental os.
+you are reading this file through a EFI app. this os supports both xhci and ps/2
