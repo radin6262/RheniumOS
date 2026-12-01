@@ -1,6 +1,7 @@
 #![no_std]
 #![no_main]
 
+use core::cell::UnsafeCell;
 use core::panic::PanicInfo;
 
 use rusty_sdk::{
@@ -32,6 +33,92 @@ const PROMPT_GAP_Y: usize = 8;
 
 const MAX_LINES: usize =
     (HEIGHT - TEXT_Y * 2) / LINE_HEIGHT - 1;
+
+// ============================================================
+// Filesystem syscalls
+// ============================================================
+//
+// The SDK does not wrap the filesystem syscalls yet, so they are
+// issued from here directly. Keeping them local also means the
+// Terminal keeps working against an older SDK checkout.
+
+mod fs {
+    use core::arch::asm;
+
+    const SYS_FS_LIST: u64 = 200;
+    const SYS_FS_READ: u64 = 201;
+
+    /// Write "name\tsize\n" for every file in the boot volume.
+    pub fn list(buffer: &mut [u8]) -> Option<usize> {
+        let result: u64;
+
+        unsafe {
+            asm!(
+                "int 0x80",
+                in("rax") SYS_FS_LIST,
+                in("rdi") buffer.as_mut_ptr() as u64,
+                in("rsi") buffer.len() as u64,
+                lateout("rax") result,
+                options(nostack),
+            );
+        }
+
+        if result == u64::MAX {
+            None
+        } else {
+            Some(result as usize)
+        }
+    }
+
+    /// Read a file from the boot volume into `buffer`.
+    pub fn read(path: &str, buffer: &mut [u8]) -> Option<usize> {
+        let result: u64;
+
+        unsafe {
+            asm!(
+                "int 0x80",
+                in("rax") SYS_FS_READ,
+                in("rdi") path.as_ptr() as u64,
+                in("rsi") path.len() as u64,
+                in("rdx") buffer.as_mut_ptr() as u64,
+                in("rcx") buffer.len() as u64,
+                lateout("rax") result,
+                options(nostack),
+            );
+        }
+
+        if result == u64::MAX {
+            None
+        } else {
+            Some(result as usize)
+        }
+    }
+}
+
+// ============================================================
+// File buffer
+// ============================================================
+//
+// The user stack is a single page, so the file buffer lives in
+// .bss instead of in a stack frame.
+
+const FILE_BUFFER_SIZE: usize = 1024;
+
+struct StaticBuffer(UnsafeCell<[u8; FILE_BUFFER_SIZE]>);
+
+unsafe impl Sync for StaticBuffer {}
+
+static FILE_BUFFER: StaticBuffer =
+    StaticBuffer(UnsafeCell::new([0u8; FILE_BUFFER_SIZE]));
+
+fn file_buffer() -> &'static mut [u8] {
+    unsafe {
+        core::slice::from_raw_parts_mut(
+            FILE_BUFFER.0.get() as *mut u8,
+            FILE_BUFFER_SIZE,
+        )
+    }
+}
 
 #[unsafe(no_mangle)]
 pub extern "C" fn _start() -> ! {
@@ -276,6 +363,20 @@ fn execute_command(
             b"  echo <text>",
         );
 
+        add_line(
+            lines,
+            line_lengths,
+            line_count,
+            b"  ls",
+        );
+
+        add_line(
+            lines,
+            line_lengths,
+            line_count,
+            b"  cat <file>",
+        );
+
         return;
     }
 
@@ -343,6 +444,86 @@ fn execute_command(
     }
 
     // --------------------------------------------------------
+    // ls
+    // --------------------------------------------------------
+
+    if command == b"ls" {
+        let buffer =
+            file_buffer();
+
+        match fs::list(buffer) {
+            Some(length) => {
+                add_line(
+                    lines,
+                    line_lengths,
+                    line_count,
+                    b"Files:",
+                );
+
+                for_each_line(
+                    &buffer[..length],
+                    |line| {
+                        add_line(
+                            lines,
+                            line_lengths,
+                            line_count,
+                            line,
+                        );
+                    },
+                );
+            }
+
+            None => add_line(
+                lines,
+                line_lengths,
+                line_count,
+                b"No filesystem mounted.",
+            ),
+        }
+
+        return;
+    }
+
+    // --------------------------------------------------------
+    // cat <file>
+    // --------------------------------------------------------
+
+    if command.len() > 4
+        && &command[..4] == b"cat "
+    {
+        let path =
+            bytes_to_str(&command[4..]).trim();
+
+        let buffer =
+            file_buffer();
+
+        match fs::read(path, buffer) {
+            Some(length) => {
+                for_each_line(
+                    &buffer[..length],
+                    |line| {
+                        add_line(
+                            lines,
+                            line_lengths,
+                            line_count,
+                            line,
+                        );
+                    },
+                );
+            }
+
+            None => add_line(
+                lines,
+                line_lengths,
+                line_count,
+                b"cat: file not found.",
+            ),
+        }
+
+        return;
+    }
+
+    // --------------------------------------------------------
     // Unknown command
     // --------------------------------------------------------
 
@@ -359,6 +540,30 @@ fn execute_command(
         line_count,
         b"Type 'help' for help.",
     );
+}
+
+// ============================================================
+// Split text into lines
+// ============================================================
+
+fn for_each_line(
+    mut bytes: &[u8],
+    mut visit: impl FnMut(&[u8]),
+) {
+    while let Some(position) =
+        bytes.iter().position(|byte| *byte == b'\n')
+    {
+        let (line, rest) =
+            bytes.split_at(position);
+
+        visit(line);
+
+        bytes = &rest[1..];
+    }
+
+    if !bytes.is_empty() {
+        visit(bytes);
+    }
 }
 
 // ============================================================

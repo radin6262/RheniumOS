@@ -8,8 +8,7 @@ use alloc::vec::Vec;
 use spin::Mutex;
 
 use super::chrome::{
-    DockWindowState,
-    MENU_BAR_HEIGHT,
+    TaskButtonState,
     TrafficLight,
 };
 
@@ -78,6 +77,21 @@ const MOUSE_BUTTON_5: u8 = 1 << 4;
 // Compositor
 // ============================================================
 
+// ============================================================
+// Application launch requests
+// ============================================================
+//
+// The taskbar queues one of these when an application button is clicked and no
+// window of that application exists. The idle desktop turns the request into a
+// new process.
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum LaunchRequest {
+    Terminal,
+
+    Explorer,
+}
+
 pub struct Compositor {
     pub windows: BTreeMap<u64, Window>,
 
@@ -91,7 +105,7 @@ pub struct Compositor {
     // Desktop chrome
     // --------------------------------------------------------
 
-    /// Wallpaper, menu bar, window frames and dock.
+    /// Wallpaper, window frames and the taskbar.
     chrome: super::chrome::Chrome,
 
     // --------------------------------------------------------
@@ -117,22 +131,22 @@ pub struct Compositor {
     /// as one real click.
     left_button_down: bool,
 
-    /// Set when the chrome consumed the current press (a traffic
-    /// light, the menu bar or the dock), so releasing the button must
-    /// not leave a stale click for the application.
+    /// Set when the chrome consumed the current press (a window
+    /// button or the taskbar), so releasing the button must not leave
+    /// a stale click for the application.
     suppress_click: bool,
 
     /// The last mouse report changed the desktop and the next service
     /// tick has to recomposite instead of only repainting the cursor.
     chrome_redraw: bool,
 
-    /// Owner of a window closed with the red traffic light. The
-    /// service tick quits this process once the WM lock is released.
+    /// Owner of a window closed with the close button. The service
+    /// tick quits this process once the WM lock is released.
     exit_pid: Option<u64>,
 
-    /// Set when the Terminal dock icon is clicked with no Terminal
-    /// window left. The idle desktop starts a fresh copy.
-    launch_requested: bool,
+    /// Set when Start or Files is clicked and no window of that
+    /// application is left. The idle desktop starts a fresh copy.
+    launch_requested: Option<LaunchRequest>,
 
     /// Screen position where the current left-button press
     /// started.
@@ -255,7 +269,7 @@ impl Compositor {
 
                 exit_pid: None,
 
-                launch_requested: false,
+                launch_requested: None,
 
                 click_start_x: initial_mouse_x,
 
@@ -508,8 +522,8 @@ impl Compositor {
         true
     }
 
-    /// Show the window whose title matches a dock item, restoring it
-    /// after minimize or close.
+    /// Show the window whose title matches, restoring it after
+    /// minimize or close.
     fn reveal_window_by_title(
         &mut self,
         title: &str,
@@ -560,13 +574,11 @@ impl Compositor {
         self.exit_pid.take()
     }
 
-    /// Whether the dock asked for a fresh Terminal window.
+    /// Which application the taskbar asked to start, if any.
     pub fn take_launch_request(
         &mut self,
-    ) -> bool {
-        core::mem::take(
-            &mut self.launch_requested,
-        )
+    ) -> Option<LaunchRequest> {
+        self.launch_requested.take()
     }
 
     // ========================================================
@@ -575,54 +587,92 @@ impl Compositor {
 
     /// Route a left-button press through the desktop chrome.
     ///
-    /// The menu bar and dock float above the windows; below them the
-    /// topmost window under the pointer wins. Pressing a traffic light
-    /// performs the window action immediately, which is how the real
-    /// macOS buttons behave.
+    /// The taskbar floats above the windows; below it the topmost
+    /// window under the pointer wins. Pressing a window button
+    /// performs the action immediately, as Windows 98 does.
     fn route_press(
         &mut self,
         x: i64,
         y: i64,
     ) -> PressResult {
-        // ----------------------------------------------------
-        // Menu bar takes clicks so they never leak into a window.
-        // ----------------------------------------------------
-
-        if y < MENU_BAR_HEIGHT {
-            return PressResult {
-                consumed: true,
-                redraw: false,
-            };
-        }
+        let layout =
+            self.chrome.taskbar_layout();
 
         // ----------------------------------------------------
-        // Dock: a click on a running app's icon raises its window,
-        // brings a minimized window back, or starts a fresh Terminal
-        // when the previous one was closed and quit.
+        // Taskbar: Start launches (or reveals) the Terminal, Files
+        // launches (or reveals) the File Explorer, and a task button
+        // restores and raises its window.
         // ----------------------------------------------------
 
-        if self.chrome.dock_contains(x, y) {
-            if let Some(index) =
-                self.chrome.dock_item_at(x, y)
-            {
-                let label =
-                    super::chrome::DOCK_ITEMS[index]
-                        .label;
-
-                if self.reveal_window_by_title(
-                    label,
+        if y >= layout.y {
+            if layout.start_contains(x, y) {
+                if !self.reveal_window_by_title(
+                    "Terminal",
                 ) {
+                    self.launch_requested =
+                        Some(LaunchRequest::Terminal);
+                }
+
+                return PressResult {
+                    consumed: true,
+                    redraw: true,
+                };
+            }
+
+            if layout.files_contains(x, y) {
+                if !self.reveal_window_by_title(
+                    "File Explorer",
+                ) {
+                    self.launch_requested =
+                        Some(LaunchRequest::Explorer);
+                }
+
+                return PressResult {
+                    consumed: true,
+                    redraw: true,
+                };
+            }
+
+            let mut ordered:
+                Vec<(usize, u64)> =
+                self.windows
+                    .values()
+                    .map(|window| {
+                        (
+                            window.z_index,
+                            window.id,
+                        )
+                    })
+                    .collect();
+
+            ordered.sort_by_key(
+                |(z, _)| *z,
+            );
+
+            if let Some(index) =
+                layout.task_at(
+                    x,
+                    y,
+                    ordered.len(),
+                )
+            {
+                if let Some((_, id)) =
+                    ordered.get(index)
+                {
+                    let id = *id;
+
+                    if let Some(window) =
+                        self.windows.get_mut(&id)
+                    {
+                        window.restore();
+                    }
+
+                    self.raise_window(id);
+
                     return PressResult {
                         consumed: true,
                         redraw: true,
                     };
-                }
-
-                if label.eq_ignore_ascii_case(
-                    "Terminal",
-                ) {
-                    self.launch_requested =
-                        true;
                 }
             }
 
@@ -846,8 +896,8 @@ impl Compositor {
                         self.click_start_y =
                             self.mouse_y;
 
-                        // Traffic lights, the title bar and the dock
-                        // act on press, just like macOS.
+                        // Window buttons and the taskbar act on
+                        // press, like Windows 98.
                         let result =
                             self.route_press(
                                 self.mouse_x as i64,
@@ -1593,7 +1643,7 @@ impl Compositor {
         // 4. Desktop chrome
         // ====================================================
         //
-        // The dock and the menu bar float above every window.
+        // The taskbar floats above every window.
 
         let focused_title =
             self.windows
@@ -1605,12 +1655,24 @@ impl Compositor {
                 .map(|window| window.title())
                 .unwrap_or("");
 
-        // Dock indicators: one entry per open (or minimized) window.
-        let dock_windows: Vec<DockWindowState> =
+        // One task button per open (or minimized) window, in
+        // stacking order so the button index matches the click
+        // routing in `route_press`.
+        let mut taskbar_windows:
+            Vec<&Window> =
             self.windows
                 .values()
+                .collect();
+
+        taskbar_windows.sort_by_key(
+            |window| window.z_index,
+        );
+
+        let task_buttons: Vec<TaskButtonState> =
+            taskbar_windows
+                .iter()
                 .map(|window| {
-                    DockWindowState {
+                    TaskButtonState {
                         title: window.title(),
                         minimized: window.minimized,
                     }
@@ -1618,7 +1680,7 @@ impl Compositor {
                 .collect();
 
         self.chrome
-            .draw_dock(
+            .draw_taskbar(
                 &mut super::surface::Surface::new(
                     &mut backbuffer[..],
                     screen_width,
@@ -1626,16 +1688,7 @@ impl Compositor {
                 ),
                 mouse_x,
                 mouse_y,
-                &dock_windows,
-            );
-
-        self.chrome
-            .draw_menu_bar(
-                &mut super::surface::Surface::new(
-                    &mut backbuffer[..],
-                    screen_width,
-                    screen_height,
-                ),
+                &task_buttons,
                 focused_title,
             );
 

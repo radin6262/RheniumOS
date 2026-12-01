@@ -9,8 +9,8 @@
 //
 //     - it sleeps in `hlt` and wakes on the periodic kernel tick
 //     - once per tick it polls USB HID and services the compositor, so
-//       the cursor, dock magnification and window controls keep working
-//     - clicking the Terminal dock icon starts a fresh Terminal
+//       the cursor, taskbar hover states and window controls keep working
+//     - clicking the Start button starts a fresh Terminal
 //
 // The tick is what lets the desktop sleep at all: USB is polled rather
 // than interrupt driven, so without a periodic wake-up an `hlt` would
@@ -21,9 +21,12 @@
 //
 // ============================================================
 
-/// Embedded terminal used when the dock starts a fresh app.
+/// Embedded applications the idle desktop can start.
 pub static TERMINAL_ELF: &[u8] =
     include_bytes!("../../user/terminal/Terminal");
+
+pub static EXPLORER_ELF: &[u8] =
+    include_bytes!("../../user/explorer/Explorer");
 
 #[unsafe(no_mangle)]
 pub extern "C" fn rusty_desktop_idle() -> ! {
@@ -71,17 +74,28 @@ pub extern "C" fn rusty_desktop_idle() -> ! {
                     compositor.take_launch_request(),
 
                 None =>
-                    false,
+                    None,
             };
 
-        if launch {
+        if let Some(request) = launch {
+            let (name, elf) =
+                match request {
+                    crate::wm::compositor::LaunchRequest::Terminal => {
+                        ("DESKTOP: launching terminal\n", TERMINAL_ELF)
+                    }
+
+                    crate::wm::compositor::LaunchRequest::Explorer => {
+                        ("DESKTOP: launching explorer\n", EXPLORER_ELF)
+                    }
+                };
+
             crate::serial::write_str(
-                "DESKTOP: launching terminal\n",
+                name,
             );
 
             crate::launch_app::run(
                 crate::cpu::gdt::init(),
-                TERMINAL_ELF,
+                elf,
             );
         }
 

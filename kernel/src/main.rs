@@ -6,12 +6,12 @@ use core::panic::PanicInfo;
 
 extern crate alloc;
 
-mod ax_sync;
 mod cpu;
 mod delay;
 mod desktop;
 mod elf;
 mod font;
+mod fs;
 mod graphics;
 mod input;
 mod interrupts;

@@ -19,6 +19,17 @@ pub fn run_boot_sequence(boot_info: &'static mut BootInfo) {
     serial::write_str("Rusty kernel started\n");
 
     // ========================================================
+    // Filesystem
+    // ========================================================
+
+    serial::write_str("BOOT: mounting FAT volume from the boot ramdisk...\n");
+
+    crate::fs::init(
+        boot_info.ramdisk_addr.into_option(),
+        boot_info.ramdisk_len,
+    );
+
+    // ========================================================
     // CPU / GDT / TSS
     // ========================================================
 
