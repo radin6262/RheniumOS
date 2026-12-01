@@ -190,7 +190,7 @@ pub struct Window {
     pub title: Vec<u8>,
 
     /// Hidden behind the minimize button. The window keeps its
-    /// buffer and geometry so it can be restored from the dock.
+    /// buffer and geometry so it can be restored from the taskbar.
     pub minimized: bool,
 }
 

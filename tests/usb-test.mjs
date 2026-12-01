@@ -51,13 +51,23 @@ function findImage() {
 
     const candidates = [];
 
-    for (const entry of fs.readdirSync(buildDir)) {
-        const image = path.join(buildDir, entry, 'out', 'rusty-uefi.img');
+    // Cargo 1.101 uses `build/<pkg>/<hash>/out`; older versions use
+    // `build/<pkg>-<hash>/out`. Walk the tree so both layouts work.
+    const collect = (dir, depth) => {
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+            const full = path.join(dir, entry.name);
 
-        if (fs.existsSync(image)) {
-            candidates.push(image);
+            if (entry.isDirectory()) {
+                if (depth < 4) {
+                    collect(full, depth + 1);
+                }
+            } else if (entry.name === 'rusty-uefi.img') {
+                candidates.push(full);
+            }
         }
-    }
+    };
+
+    collect(buildDir, 0);
 
     if (candidates.length === 0) {
         throw new Error('no rusty-uefi.img found; run cargo build first');

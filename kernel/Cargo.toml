@@ -24,9 +24,10 @@ ttf-parser = {
 pic8259 = "0.10.1"
 spin = "0.9.8"
 
+# Vendored fatfs 0.3.6 with a no_std I/O shim (see kernel/vendor/fatfs).
+fatfs = { path = "vendor/fatfs", default-features = false, features = ["alloc"] }
 
-ax-sync = { version = "0.6.0", default-features = false }
-ax-crate-interface = { version = "0.5.8", default-features = false }
+
 
 derive_more = { version = "2.1.1", default-features = false, features = ["full"] }
 thiserror = { version = "2", default-features = false }

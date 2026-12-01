@@ -1,0 +1,30 @@
+[package]
+name = "fatfs"
+version = "0.3.6"
+edition = "2015"
+license = "MIT"
+description = "FAT filesystem library (vendored copy of fatfs 0.3.6 with a no_std I/O shim)"
+
+# Vendored from crates.io: fatfs 0.3.6.
+#
+# The upstream crate's no_std mode depends on the `core_io` crate, which no
+# longer builds with a current compiler. The only changes here are:
+#
+#   - src/lib.rs uses this crate's own `no_std_io` module instead of core_io
+#   - src/lib.rs drops the obsolete `#![feature(alloc)]` / `stable_features`
+#     gates, which are hard errors on modern nightlies
+#   - src/no_std_io.rs is new: Read/Write/Seek/Error over core + alloc
+#
+# Everything else is untouched upstream code.
+
+[dependencies]
+bitflags = "1.0"
+byteorder = { version = "1", default-features = false }
+log = "0.4"
+
+[features]
+default = ["alloc"]
+alloc = []
+# Declared so the vendored source's std/chrono cfg branches do not warn.
+std = []
+chrono = []

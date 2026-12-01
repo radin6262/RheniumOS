@@ -1,6 +1,9 @@
+use alloc::vec::Vec;
+
 use x86_64::{
     VirtAddr,
     structures::paging::{
+        Mapper,
         Page,
         PageTableFlags,
         Size4KiB,
@@ -267,6 +270,12 @@ pub fn load_elf(
     let mut entry_executable =
         false;
 
+    // Segments can share a page (text often ends in the same page where
+    // rodata begins, and .data/.bss continue a page started by rodata), so
+    // permissions are accumulated per page and applied to one mapping.
+    let mut page_permissions: Vec<(u64, bool, bool)> =
+        Vec::new();
+
     for index in 0..phnum {
         let offset =
             phoff
@@ -463,6 +472,7 @@ pub fn load_elf(
             segment_data,
             (ph.p_flags & PF_W) != 0,
             (ph.p_flags & PF_X) != 0,
+            &mut page_permissions,
         )?;
     }
 
@@ -484,6 +494,29 @@ pub fn load_elf(
                 "ELF entry is not executable",
             )
         );
+    }
+
+    // --------------------------------------------------------
+    // Writable segments need writable parent page tables.
+    //
+    // A 2 MiB region's page tables are created by the first mapping in
+    // it, which is usually read-only code, so the parent entries lack
+    // WRITABLE. Every writable page must have it on all levels.
+    // --------------------------------------------------------
+
+    for (address, writable, _) in page_permissions.iter() {
+        if !*writable {
+            continue;
+        }
+
+        unsafe {
+            memory::allow_user_writes(
+                address_space.level_4_frame(),
+                Page::<Size4KiB>::containing_address(
+                    VirtAddr::new(*address),
+                ),
+            );
+        }
     }
 
     crate::serial::write_str(
@@ -508,6 +541,7 @@ fn load_segment(
     data: &[u8],
     writable: bool,
     executable: bool,
+    page_permissions: &mut Vec<(u64, bool, bool)>,
 ) -> Result<(), ElfError> {
     if mem_size == 0 {
         return Ok(());
@@ -646,12 +680,73 @@ fn load_segment(
                     )
                 });
 
+        // ------------------------------------------------
+        // Union the permissions of every segment that
+        // touches this page.
+        // ------------------------------------------------
+
+        let permissions =
+            match page_permissions
+                .iter_mut()
+                .find(|(address, _, _)| *address == current_addr)
+            {
+                Some(entry) => {
+                    entry.1 |= writable;
+                    entry.2 |= executable;
+
+                    (entry.1, entry.2)
+                }
+
+                None => {
+                    page_permissions.push((current_addr, writable, executable));
+
+                    (writable, executable)
+                }
+            };
+
         let frame =
             match existing_frame {
                 Some(frame) => {
                     crate::serial::write_str(
                         "ELF: reusing existing page\n",
                     );
+
+                    // ----------------------------------------
+                    // A page may be shared by several segments:
+                    // rodata can end in the same page where .data and
+                    // .bss begin. The first segment created the
+                    // mapping, so upgrade its permissions for the
+                    // segments that need to write (or execute) it.
+                    // Without this, writable statics land in a
+                    // read-only page and every store faults.
+                    // ----------------------------------------
+
+                    let mut flags =
+                        PageTableFlags::PRESENT
+                            | PageTableFlags::USER_ACCESSIBLE;
+
+                    if permissions.0 {
+                        flags |=
+                            PageTableFlags::WRITABLE;
+                    }
+
+                    if !permissions.1 {
+                        flags |=
+                            PageTableFlags::NO_EXECUTE;
+                    }
+
+                    unsafe {
+                        if let Ok(flush) =
+                            address_space
+                                .mapper_mut()
+                                .update_flags(
+                                    page,
+                                    flags,
+                                )
+                        {
+                            flush.flush();
+                        }
+                    }
 
                     frame
                 }
@@ -678,8 +773,8 @@ fn load_segment(
                                 current_addr,
                             ),
                             frame,
-                            writable,
-                            executable,
+                            permissions.0,
+                            permissions.1,
                         );
                     }
 

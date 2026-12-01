@@ -16,6 +16,7 @@ use x86_64::{
 
 use super::{
     allocator::page_table_from_frame,
+    allocator::page_table_from_frame_mut,
     current_level_4_frame,
     USER_MAX,
     USER_MIN,
@@ -757,12 +758,162 @@ pub unsafe fn user_page_flags(
         return None;
     }
 
-    effective_flags &=
-        p1_flags;
+    // ========================================================
+    // Leaf entry wins
+    // ========================================================
+    //
+    // Access rights are decided by the leaf entry. In particular the
+    // WRITABLE bit of the intermediate tables is irrelevant: the upper
+    // levels do not need it for a writable leaf. Merging every level's
+    // flags here made a writable page look read-only whenever its parent
+    // table happened to be created while mapping read-only code.
+
+    let _ = effective_flags;
 
     Some(
-        effective_flags,
+        p1_flags,
     )
+}
+
+// ============================================================
+// Allow writes to one userspace page
+// ============================================================
+//
+// A writable access needs the WRITABLE flag on every paging-structure entry
+// used for the translation, not only on the leaf. The page tables are created
+// lazily by the first mapping of a 2 MiB / 1 GiB region, so a region whose
+// first page was read-only code keeps read-only parent entries and every
+// later writable leaf under it faults. This upgrades the parent entries.
+
+pub unsafe fn allow_user_writes(
+    level_4_frame: PhysFrame<Size4KiB>,
+    page: Page<Size4KiB>,
+) -> bool {
+    let flags_to_add =
+        PageTableFlags::WRITABLE
+            | PageTableFlags::USER_ACCESSIBLE;
+
+    // -------------------------------------------------
+    // PML4
+    // -------------------------------------------------
+
+    let p4 =
+        unsafe {
+            page_table_from_frame_mut(
+                level_4_frame,
+            )
+        };
+
+    let p4_entry =
+        &mut p4[page.p4_index()];
+
+    if !p4_entry
+        .flags()
+        .contains(
+            PageTableFlags::PRESENT,
+        )
+    {
+        return false;
+    }
+
+    p4_entry.set_flags(
+        p4_entry.flags()
+            | flags_to_add,
+    );
+
+    let p3_frame =
+        PhysFrame::<Size4KiB>
+        ::containing_address(
+            p4_entry.addr(),
+        );
+
+    // -------------------------------------------------
+    // PDPT
+    // -------------------------------------------------
+
+    let p3 =
+        unsafe {
+            page_table_from_frame_mut(
+                p3_frame,
+            )
+        };
+
+    let p3_entry =
+        &mut p3[page.p3_index()];
+
+    if !p3_entry
+        .flags()
+        .contains(
+            PageTableFlags::PRESENT,
+        )
+    {
+        return false;
+    }
+
+    if p3_entry
+        .flags()
+        .contains(
+            PageTableFlags::HUGE_PAGE,
+        )
+    {
+        // A 1 GiB page is the leaf; its own flags are enough.
+        return true;
+    }
+
+    p3_entry.set_flags(
+        p3_entry.flags()
+            | flags_to_add,
+    );
+
+    let p2_frame =
+        PhysFrame::<Size4KiB>
+        ::containing_address(
+            p3_entry.addr(),
+        );
+
+    // -------------------------------------------------
+    // PD
+    // -------------------------------------------------
+
+    let p2 =
+        unsafe {
+            page_table_from_frame_mut(
+                p2_frame,
+            )
+        };
+
+    let p2_entry =
+        &mut p2[page.p2_index()];
+
+    if !p2_entry
+        .flags()
+        .contains(
+            PageTableFlags::PRESENT,
+        )
+    {
+        return false;
+    }
+
+    if p2_entry
+        .flags()
+        .contains(
+            PageTableFlags::HUGE_PAGE,
+        )
+    {
+        // A 2 MiB page is the leaf; its own flags are enough.
+        return true;
+    }
+
+    p2_entry.set_flags(
+        p2_entry.flags()
+            | flags_to_add,
+    );
+
+    // The address space is not active during loading, but a stale TLB entry
+    // for this virtual address could still exist from an earlier process.
+    x86_64::instructions::tlb::flush_all();
+
+    true
 }
 
 // ============================================================

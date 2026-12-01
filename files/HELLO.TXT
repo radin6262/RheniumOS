@@ -1,0 +1,4 @@
+Hello from the RustyOS FAT volume.
+
+This file lives on a FAT16 filesystem built from the files/ directory at
+build time and mounted from the bootloader ramdisk at boot.

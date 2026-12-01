@@ -9,26 +9,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 
 [[package]]
-name = "ax-crate-interface"
-version = "0.5.8"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "696dd1d6b12dc133997cd94350fe6d5a77bcf8bc59ef674edac6e0bfd775f8be"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 3.0.5",
-]
-
-[[package]]
-name = "ax-sync"
-version = "0.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "77adcc1a8aef801a3625b736b45123368f019b10967b398fc6a8fbd413e010b3"
-dependencies = [
- "ax-crate-interface",
-]
-
-[[package]]
 name = "bit_field"
 version = "0.10.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -54,7 +34,7 @@ checksum = "d861319d747a01da5d4d680500b7f808607f902a286b476bd51f991612e39d8e"
 dependencies = [
  "anyhow",
  "bootloader-boot-config",
- "fatfs",
+ "fatfs 0.3.6 (registry+https://github.com/rust-lang/crates.io-index)",
  "gpt",
  "llvm-tools",
  "serde_json",
@@ -175,6 +155,15 @@ checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 [[package]]
 name = "fatfs"
 version = "0.3.6"
+dependencies = [
+ "bitflags 1.3.2",
+ "byteorder",
+ "log",
+]
+
+[[package]]
+name = "fatfs"
+version = "0.3.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "05669f8e7e2d7badc545c513710f0eba09c2fbef683eb859fd79c46c355048e0"
 dependencies = [
@@ -251,10 +240,9 @@ dependencies = [
 name = "kernel"
 version = "0.1.0"
 dependencies = [
- "ax-crate-interface",
- "ax-sync",
  "bootloader_api",
  "derive_more",
+ "fatfs 0.3.6",
  "pic8259",
  "spin",
  "thiserror",
@@ -385,6 +373,7 @@ name = "rusty"
 version = "0.1.0"
 dependencies = [
  "bootloader",
+ "fatfs 0.3.6 (registry+https://github.com/rust-lang/crates.io-index)",
  "kernel",
 ]
 

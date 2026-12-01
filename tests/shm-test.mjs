@@ -9,12 +9,14 @@
 //      window the application created
 //   2. the application never calls the legacy per-rectangle syscalls,
 //      yet its window content is on screen
-//   3. the macOS style chrome is composited: menu bar, window title bar
-//      with traffic lights, rounded window corners and a dock pinned to
-//      the right edge
+//   3. the Windows 98 style chrome is composited: a teal desktop, a
+//      taskbar along the bottom edge with a Start button and one task
+//      button per window, and a beveled window frame with a navy title
+//      bar carrying minimize, maximize and close buttons
 //   4. typing a key reaches the application and is drawn through the
 //      same shared buffer
-//   5. moving the pointer over the dock shows that item's hover label
+//   5. the window buttons minimize, restore and close the window, and
+//      Start relaunches the terminal
 //
 // All screen checks use QEMU screendumps, so they verify what the user
 // actually sees rather than only that a syscall returned.
@@ -66,35 +68,36 @@ const FRAME_TIMEOUT_MS = 60_000;
 //     position = (290, 175)
 //     size     = (700, 450)
 //
-// with a 30 pixel title bar drawn above it by the compositor's chrome.
+// with a 24 pixel title bar drawn above it by the compositor's chrome.
 
 const WINDOW_X = 290;
 const WINDOW_Y = 175;
 const WINDOW_WIDTH = 700;
 const WINDOW_HEIGHT = 450;
 
-const TITLE_BAR_HEIGHT = 30;
+const TITLE_BAR_HEIGHT = 24;
 
 const COLOR_BLACK = [0, 0, 0];
+
+// Windows 98 palette used by the desktop chrome.
+const WIN98_FACE = [0xc0, 0xc0, 0xc0];
+const WIN98_NAVY = [0x00, 0x00, 0x80];
+const WIN98_TEAL = [0x00, 0x80, 0x80];
+const WIN98_WHITE = [0xff, 0xff, 0xff];
+
+// Start button flag colors.
+const WIN98_FLAG = [
+    [0xe0, 0x30, 0x2a],
+    [0x2e, 0x9e, 0x3c],
+    [0x2a, 0x5b, 0xd7],
+    [0xf2, 0xc1, 0x0b],
+];
 
 // The kernel's font rasterizer antialiases glyphs, so terminal text is a
 // range from dark gray to white rather than pure white. Anything
 // noticeably brighter than the black window background counts as text.
 const TEXT_BRIGHTNESS = 150;
 
-// macOS traffic light colors.
-const TRAFFIC_LIGHTS = [
-    [0xff, 0x5f, 0x57],
-    [0xfe, 0xbc, 0x2e],
-    [0x28, 0xc8, 0x40],
-];
-
-// Dock icon accent colors.
-const DOCK_ACCENTS = [
-    [0x0e, 0xa5, 0xe9],
-    [0xec, 0x48, 0x99],
-    [0xe5, 0xe7, 0xeb],
-];
 
 // Where the first typed character is drawn by the terminal:
 //
@@ -134,13 +137,23 @@ function findImage() {
 
     const candidates = [];
 
-    for (const entry of fs.readdirSync(buildDir)) {
-        const image = path.join(buildDir, entry, 'out', 'rusty-uefi.img');
+    // Cargo 1.101 uses `build/<pkg>/<hash>/out`; older versions use
+    // `build/<pkg>-<hash>/out`. Walk the tree so both layouts work.
+    const collect = (dir, depth) => {
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+            const full = path.join(dir, entry.name);
 
-        if (fs.existsSync(image)) {
-            candidates.push(image);
+            if (entry.isDirectory()) {
+                if (depth < 4) {
+                    collect(full, depth + 1);
+                }
+            } else if (entry.name === 'rusty-uefi.img') {
+                candidates.push(full);
+            }
         }
-    }
+    };
+
+    collect(buildDir, 0);
 
     if (candidates.length === 0) {
         throw new Error('no rusty-uefi.img found; run cargo build first');
@@ -297,12 +310,12 @@ async function waitForSerial(marker, timeoutMs) {
 
 /// The kernel reports its chrome geometry once at startup:
 ///
-///     WM: chrome ready menu-bar=0x1A dock=0x50x0x1EA at (0x49E,0x9B)
+///     WM: chrome ready taskbar=0x20 screen=0x500x0x320 at (0x0,0x2E0)
 ///
 /// `write_usize` prints hexadecimal, so every number is base 16.
 function parseChromeGeometry(log) {
     const match = (log ?? '').match(
-        /WM: chrome ready menu-bar=(0x[0-9a-f]+) dock=(0x[0-9a-f]+)x(0x[0-9a-f]+) at \((0x[0-9a-f]+),(0x[0-9a-f]+)\)/i,
+        /WM: chrome ready taskbar=(0x[0-9a-f]+) screen=(0x[0-9a-f]+)x(0x[0-9a-f]+)/i,
     );
 
     if (!match) {
@@ -310,13 +323,9 @@ function parseChromeGeometry(log) {
     }
 
     return {
-        menuBarHeight: Number(match[1]),
-        dock: {
-            width: Number(match[2]),
-            height: Number(match[3]),
-            x: Number(match[4]),
-            y: Number(match[5]),
-        },
+        taskbarHeight: Number(match[1]),
+        screenWidth: Number(match[2]),
+        screenHeight: Number(match[3]),
     };
 }
 
@@ -533,10 +542,10 @@ async function main() {
 
         check(
             'compositor reports its chrome geometry',
-            chrome !== null && chrome.dock.width > 0,
+            chrome !== null && chrome.taskbarHeight > 0,
             chrome === null
                 ? 'no chrome geometry in the serial log'
-                : `menu bar ${chrome.menuBarHeight}px, dock ${chrome.dock.width}x${chrome.dock.height} at (${chrome.dock.x},${chrome.dock.y})`,
+                : `taskbar ${chrome.taskbarHeight}px on a ${chrome.screenWidth}x${chrome.screenHeight} screen`,
         );
 
         // ----------------------------------------------------
@@ -632,142 +641,129 @@ async function main() {
         );
 
         // ----------------------------------------------------
-        // macOS style chrome
+        // Windows 98 style chrome
         // ----------------------------------------------------
 
-        const menuBar = {
+        const taskbar = {
             x: 0,
-            y: 0,
+            y: before.height - chrome.taskbarHeight,
             width: before.width,
-            height: chrome.menuBarHeight,
+            height: chrome.taskbarHeight,
         };
 
-        const menuBarDark = countPixels(
+        const taskbarPixels = countPixels(before, taskbar, () => true);
+
+        const taskbarFace = countPixels(
             before,
-            menuBar,
-            (pixel) => brightness(pixel) < 110,
-        );
-
-        const menuBarPixels = countPixels(before, menuBar, () => true);
-
-        check(
-            'translucent menu bar spans the top edge',
-            menuBarDark / menuBarPixels > 0.95,
-            `${menuBarDark} of ${menuBarPixels} menu bar pixels are dark`,
-        );
-
-        const logoPixels = countPixels(
-            before,
-            { x: 8, y: 0, width: 34, height: chrome.menuBarHeight },
-            (pixel) => brightness(pixel) > 170,
+            taskbar,
+            (pixel) => closeTo(pixel, WIN98_FACE, 12),
         );
 
         check(
-            'menu bar logo is drawn',
-            logoPixels > 40,
-            `${logoPixels} logo pixels`,
+            'taskbar spans the bottom edge',
+            taskbarFace / taskbarPixels > 0.6,
+            `${taskbarFace} of ${taskbarPixels} taskbar pixels are face gray`,
         );
 
-        const statusPixels = countPixels(
-            before,
-            {
-                x: before.width - 80,
-                y: 0,
-                width: 70,
-                height: chrome.menuBarHeight,
-            },
-            (pixel) => brightness(pixel) > 140,
-        );
-
-        check(
-            'menu bar status glyphs are drawn',
-            statusPixels > 40,
-            `${statusPixels} status pixels`,
-        );
-
-        const titleBar = {
-            x: WINDOW_X + 100,
-            y: WINDOW_Y - TITLE_BAR_HEIGHT + 3,
-            width: WINDOW_WIDTH - 200,
-            height: TITLE_BAR_HEIGHT - 6,
+        const startButton = {
+            x: 3,
+            y: taskbar.y + 3,
+            width: 62,
+            height: 24,
         };
+
+        const flagPixels = countPixels(
+            before,
+            startButton,
+            (pixel) => WIN98_FLAG.some((color) => closeTo(pixel, color, 12)),
+        );
+
+        check(
+            'Start button is drawn with its flag',
+            flagPixels >= 48,
+            `${flagPixels} flag pixels in the Start button`,
+        );
+
+        const taskButton = {
+            x: 3 + 62 + 4,
+            y: taskbar.y + 3,
+            width: 150,
+            height: 24,
+        };
+
+        const taskButtonDark = countPixels(
+            before,
+            taskButton,
+            (pixel) => brightness(pixel) < 80,
+        );
+
+        check(
+            'taskbar shows a task button for the terminal',
+            taskButtonDark > 20,
+            `${taskButtonDark} dark pixels in the task button`,
+        );
+
+        const titlePixel = before.pixel(WINDOW_X + 100, WINDOW_Y - 10);
 
         check(
             'window title bar sits above the content',
-            sameColor(before.pixel(WINDOW_X + 100, WINDOW_Y - 10), COLOR_BLACK) === false &&
-                brightness(before.pixel(WINDOW_X + 100, WINDOW_Y - 10)) < 90,
-            `title bar rgb(${before.pixel(WINDOW_X + 100, WINDOW_Y - 10).join(',')})`,
+            sameColor(titlePixel, COLOR_BLACK) === false &&
+                titlePixel[2] >= WIN98_NAVY[2] &&
+                titlePixel[2] > titlePixel[1],
+            `title bar rgb(${titlePixel.join(',')})`,
         );
 
-        const trafficLightArea = {
-            x: WINDOW_X,
-            y: WINDOW_Y - TITLE_BAR_HEIGHT,
-            width: 90,
-            height: TITLE_BAR_HEIGHT,
+        const frameRight = WINDOW_X + WINDOW_WIDTH;
+
+        const controlY = WINDOW_Y - 11;
+
+        const closeButton = { x: frameRight - 13, y: controlY };
+        const zoomButton = { x: closeButton.x - 18, y: controlY };
+        const minimizeButton = { x: closeButton.x - 36, y: controlY };
+
+        const controlArea = {
+            x: minimizeButton.x - 10,
+            y: controlY - 10,
+            width: 72,
+            height: 20,
         };
 
-        const lightCounts = TRAFFIC_LIGHTS.map((color) =>
-            countPixels(before, trafficLightArea, (pixel) => closeTo(pixel, color, 10)),
+        const controlGlyphs = countPixels(
+            before,
+            controlArea,
+            (pixel) => brightness(pixel) < 70,
+        );
+
+        const controlFace = countPixels(
+            before,
+            controlArea,
+            (pixel) => closeTo(pixel, WIN98_FACE, 16) || closeTo(pixel, WIN98_WHITE, 16),
         );
 
         check(
-            'macOS traffic lights are drawn in the title bar',
-            lightCounts.every((count) => count >= 20),
-            `close/minimize/zoom pixels: ${lightCounts.join('/')}`,
+            'minimize, maximize and close buttons are drawn in the title bar',
+            controlGlyphs > 20 && controlFace > 300,
+            `${controlGlyphs} glyph pixels and ${controlFace} button pixels on the right of the title bar`,
         );
 
-        // Rounded frame: the very corner of the window frame is not
-        // content, while a few pixels inside it still is.
+        // Beveled frame: the very corner is frame border, a few
+        // pixels inside is window content.
         const cornerPixel = before.pixel(WINDOW_X + 1, WINDOW_Y + WINDOW_HEIGHT - 2);
 
         const cornerInside = before.pixel(WINDOW_X + 8, WINDOW_Y + WINDOW_HEIGHT - 8);
 
         check(
-            'window corners are rounded',
+            'window frame is a raised 3D border',
             !sameColor(cornerPixel, COLOR_BLACK) && sameColor(cornerInside, COLOR_BLACK),
             `corner rgb(${cornerPixel.join(',')}), inside rgb(${cornerInside.join(',')})`,
         );
 
-        // ----------------------------------------------------
-        // Dock
-        // ----------------------------------------------------
-
-        const dock = chrome.dock;
+        const desktopPixel = before.pixel(20, 20);
 
         check(
-            'dock is pinned to the right edge',
-            dock.x > before.width - 200 &&
-                dock.x + dock.width <= before.width &&
-                dock.y > chrome.menuBarHeight &&
-                dock.y + dock.height <= before.height,
-            `dock ${dock.width}x${dock.height} at (${dock.x},${dock.y}) on a ${before.width}px wide screen`,
-        );
-
-        const dockPanel = {
-            x: dock.x,
-            y: dock.y,
-            width: dock.width,
-            height: dock.height,
-        };
-
-        const dockPixels = countPixels(before, dockPanel, () => true);
-
-        const dockDark = countPixels(before, dockPanel, (pixel) => brightness(pixel) < 90);
-
-        check(
-            'translucent dock panel is drawn',
-            dockDark / dockPixels > 0.5,
-            `${dockDark} of ${dockPixels} dock pixels are dark`,
-        );
-
-        const accentCounts = DOCK_ACCENTS.map((accent) =>
-            countPixels(before, dockPanel, (pixel) => closeTo(pixel, accent, 45)),
-        );
-
-        check(
-            'dock icons are drawn with their accent colors',
-            accentCounts.filter((count) => count >= 100).length >= 2,
-            `accent pixels (blue/pink/gray): ${accentCounts.join('/')}`,
+            'desktop wallpaper is classic teal',
+            closeTo(desktopPixel, WIN98_TEAL, 4),
+            `desktop rgb(${desktopPixel.join(',')})`,
         );
 
         // ----------------------------------------------------
@@ -829,98 +825,94 @@ async function main() {
         );
 
         // ----------------------------------------------------
-        // Dock hover: move the pointer onto an icon, then force a
-        // full composite with a keystroke and look for the label
-        // beside the dock.
+        // The boot volume is mounted and reachable from
+        // userspace: type "ls" and watch the kernel answer the
+        // filesystem syscall.
         // ----------------------------------------------------
 
-        const hoverTargetY = dock.y + dock.height / 2;
+        const kernelLog = readSerial();
 
-        const pointerY = before.height / 2;
+        const mounted = kernelLog?.match(/FS: mounted (FAT\d+) volume[^\n]*/i)?.[0];
 
-        // The dock is vertically centered, so only the horizontal
-        // distance has to be travelled.
-        let remaining = Math.round(dock.x + dock.width / 2 - before.width / 2);
+        check(
+            'kernel mounts the FAT files volume',
+            Boolean(mounted),
+            mounted ?? 'no FAT mount in the serial log',
+        );
 
-        while (remaining !== 0) {
-            const step = Math.max(-95, Math.min(95, remaining));
+        const listed = kernelLog?.match(/FS: file HELLO\.[Tt][Xx][Tt] size=[^\n]*/)?.[0];
 
+        check(
+            'files volume exposes the extra files',
+            Boolean(listed),
+            listed ?? 'HELLO.TXT missing from the boot log',
+        );
+
+        const typeCharacter = async (qcode) => {
             await qmp.command('input-send-event', {
                 events: [
                     {
-                        type: 'rel',
-                        data: { axis: 'x', value: step },
+                        type: 'key',
+                        data: { down: true, key: { type: 'qcode', data: qcode } },
                     },
                 ],
             });
 
-            remaining -= step;
+            await sleep(40);
+
+            await qmp.command('input-send-event', {
+                events: [
+                    {
+                        type: 'key',
+                        data: { down: false, key: { type: 'qcode', data: qcode } },
+                    },
+                ],
+            });
 
             await sleep(40);
-        }
-
-        check(
-            'dock hover target is reachable from the screen center',
-            Math.abs(hoverTargetY - pointerY) < dock.height / 2,
-            `dock center y=${hoverTargetY}, pointer y=${pointerY}`,
-        );
-
-        // Beside the dock, but clear of the application window so the
-        // terminal's own text cannot be mistaken for a hover label.
-        const labelLeft = Math.max(
-            dock.x - 220,
-            WINDOW_X + WINDOW_WIDTH + 10,
-        );
-
-        const labelArea = {
-            x: labelLeft,
-            y: Math.round(hoverTargetY) - 20,
-            width: Math.max(0, dock.x - 10 - labelLeft),
-            height: 40,
         };
 
-        // The label is a dark pill with white text drawn over the
-        // wallpaper: look for darkness where the wallpaper was, plus
-        // the text on top of it.
-        const isDark = (pixel) => brightness(pixel) < 70;
+        // Remove the character typed above, then run ls.
+        await typeCharacter('backspace');
+        await typeCharacter('l');
+        await typeCharacter('s');
+        await typeCharacter('ret');
 
-        const isLabelText = (pixel) => brightness(pixel) > 200;
-
-        const darkBefore = countPixels(typed, labelArea, (pixel) => isDark(pixel));
-
-        await sendKey(true);
-        await sleep(60);
-        await sendKey(false);
-
-        const hoverFrame = await pollFrame(
-            qmp,
-            'hover.ppm',
-            (frame) => countPixels(frame, labelArea, (pixel) => isDark(pixel)) > darkBefore + 500,
-            20_000,
-        );
-
-        const hovered = hoverFrame.image;
-
-        const darkAfter = countPixels(hovered, labelArea, (pixel) => isDark(pixel));
-
-        const labelText = countPixels(hovered, labelArea, (pixel) => isLabelText(pixel));
+        const fsListLog = await waitForSerial('SYS_FS_LIST: bytes=', 20_000);
 
         check(
-            'hovering a dock icon shows its label',
-            darkAfter > darkBefore + 500 && labelText > 20,
-            `${darkAfter} dark pill pixels (before: ${darkBefore}), ${labelText} label text pixels`,
+            'terminal ls reaches the FAT volume through a syscall',
+            fsListLog !== null,
+            fsListLog !== null
+                ? 'kernel served SYS_FS_LIST'
+                : 'no SYS_FS_LIST in the serial log',
         );
 
-        writePng(path.join(OUT_DIR, 'screen-hover.png'), hovered);
+        for (const qcode of ['c', 'a', 't', 'spc', 'h', 'e', 'l', 'l', 'o', 'dot', 't', 'x', 't', 'ret']) {
+            await typeCharacter(qcode);
+        }
+
+        const fsReadLog = await waitForSerial('SYS_FS_READ: ', 20_000);
+
+        check(
+            'terminal cat reads a file through a syscall',
+            fsReadLog !== null,
+            fsReadLog !== null
+                ? `kernel served SYS_FS_READ\n${fsReadLog.trim()}`
+                : 'no SYS_FS_READ in the serial log',
+        );
 
         // ----------------------------------------------------
-        // Window controls: minimize with the yellow light,
-        // restore from the dock, then close with the red light.
+        // Window controls: minimize with the first title bar
+        // button, restore from the taskbar, then close.
         // ----------------------------------------------------
 
-        const movePointer = async (dx, dy) => {
-            let remainingX = Math.round(dx);
-            let remainingY = Math.round(dy);
+        let pointerX = Math.floor(before.width / 2);
+        let pointerY = Math.floor(before.height / 2);
+
+        const moveTo = async (x, y) => {
+            let remainingX = Math.round(x - pointerX);
+            let remainingY = Math.round(y - pointerY);
 
             while (remainingX !== 0 || remainingY !== 0) {
                 const stepX = Math.max(-95, Math.min(95, remainingX));
@@ -933,14 +925,22 @@ async function main() {
                     ],
                 });
 
+                await sleep(25);
+
                 remainingX -= stepX;
                 remainingY -= stepY;
 
-                await sleep(35);
+                pointerX += stepX;
+                pointerY += stepY;
             }
         };
 
         const clickLeft = async () => {
+            // Let hover redraws settle: PS/2 packets are dropped while the
+            // controller's single-byte buffer is full, so pressing while the
+            // compositor is busy can lose the press.
+            await sleep(120);
+
             await qmp.command('input-send-event', {
                 events: [{ type: 'btn', data: { down: true, button: 'left' } }],
             });
@@ -955,36 +955,27 @@ async function main() {
         const windowHidden = (frame) =>
             countPixels(frame, WINDOW_INSIDE, (pixel) => sameColor(pixel, COLOR_BLACK)) < 1000;
 
-        const titleBarCenterY = WINDOW_Y - TITLE_BAR_HEIGHT + TITLE_BAR_HEIGHT / 2;
-
-        const closeButton = { x: WINDOW_X + 18, y: titleBarCenterY };
-        const minimizeButton = { x: WINDOW_X + 40, y: titleBarCenterY };
-        const terminalDockIcon = { x: dock.x + dock.width / 2, y: dock.y + 40 };
-
-        // The hover check left the pointer at the dock's center.
-        const dockCenterX = dock.x + dock.width / 2;
-
-        // Minimize. First force a composite with a keystroke so the
-        // title bar's hover glyphs are on screen for the capture.
-        await movePointer(minimizeButton.x - dockCenterX, minimizeButton.y - before.height / 2);
-
-        await sendKey(true);
-        await sleep(60);
-        await sendKey(false);
-
-        // The close glyph is dark maroon on the red lens: it is the
-        // only reddish-dark pixel inside this tiny box.
-        // Keep the box clear of the lens rim: only the dark cross
-        // inside the red lens can satisfy this predicate.
-        const closeGlyphBox = {
-            x: closeButton.x - 3,
-            y: closeButton.y - 3,
-            width: 7,
-            height: 7,
+        const taskButtonCenter = {
+            x: 3 + 62 + 4 + 75,
+            y: taskbar.y + 15,
         };
 
-        const isCloseGlyph = (pixel) =>
-            pixel[0] - pixel[1] > 35 && brightness(pixel) < 120;
+        const startButtonCenter = {
+            x: 3 + 31,
+            y: taskbar.y + 15,
+        };
+
+        // Windows 98 always shows the button glyphs.
+        await moveTo(minimizeButton.x, minimizeButton.y);
+
+        const closeGlyphBox = {
+            x: closeButton.x - 5,
+            y: closeButton.y - 5,
+            width: 10,
+            height: 10,
+        };
+
+        const isCloseGlyph = (pixel) => brightness(pixel) < 70;
 
         const controlsFrame = await pollFrame(
             qmp,
@@ -994,11 +985,11 @@ async function main() {
         );
 
         check(
-            'hovering the title bar reveals the control glyphs',
+            'window buttons show their glyphs in the title bar',
             controlsFrame.matched,
             controlsFrame.matched
-                ? 'close, minimize and zoom symbols are drawn'
-                : 'no control glyphs appeared over the traffic lights',
+                ? 'minimize, maximize and close symbols are drawn'
+                : 'no window button glyphs appeared in the title bar',
         );
 
         if (controlsFrame.matched) {
@@ -1010,7 +1001,7 @@ async function main() {
         const minimizedFrame = await pollFrame(qmp, 'minimized.ppm', windowHidden, 15_000);
 
         check(
-            'yellow traffic light minimizes the window',
+            'minimize button hides the window',
             minimizedFrame.matched,
             minimizedFrame.matched
                 ? 'window removed from the desktop, buffer kept'
@@ -1021,34 +1012,28 @@ async function main() {
             writePng(path.join(OUT_DIR, 'screen-minimized.png'), minimizedFrame.image);
         }
 
-        // Restore by clicking the Terminal icon in the dock.
-        await movePointer(
-            terminalDockIcon.x - minimizeButton.x,
-            terminalDockIcon.y - minimizeButton.y,
-        );
+        // Restore from the window's taskbar button.
+        await moveTo(taskButtonCenter.x, taskButtonCenter.y);
         await clickLeft();
 
         const restoredFrame = await pollFrame(qmp, 'restored.ppm', windowDrawn, 15_000);
 
         check(
-            'dock icon restores the minimized window',
+            'taskbar button restores the minimized window',
             restoredFrame.matched,
             restoredFrame.matched
                 ? 'Terminal window is visible again'
-                : 'clicking the dock did not bring the window back',
+                : 'clicking the task button did not bring the window back',
         );
 
         // Close.
-        await movePointer(
-            closeButton.x - terminalDockIcon.x,
-            closeButton.y - terminalDockIcon.y,
-        );
+        await moveTo(closeButton.x, closeButton.y);
         await clickLeft();
 
         const closedFrame = await pollFrame(qmp, 'closed.ppm', windowHidden, 15_000);
 
         check(
-            'red traffic light closes the window',
+            'close button closes the window',
             closedFrame.matched,
             closedFrame.matched
                 ? 'window removed from the desktop'
@@ -1098,23 +1083,20 @@ async function main() {
 
         // ----------------------------------------------------
         // The idle desktop must still be alive: clicking the
-        // Terminal dock icon starts a fresh process.
+        // Start button starts a fresh process.
         // ----------------------------------------------------
 
-        await movePointer(
-            terminalDockIcon.x - closeButton.x,
-            terminalDockIcon.y - closeButton.y,
-        );
+        await moveTo(startButtonCenter.x, startButtonCenter.y);
         await clickLeft();
 
         const relaunchedFrame = await pollFrame(qmp, 'relaunched.ppm', windowDrawn, 25_000);
 
         check(
-            'idle desktop relaunches Terminal from the dock',
+            'idle desktop relaunches Terminal from the Start button',
             relaunchedFrame.matched && readSerial().includes('DESKTOP: launching terminal'),
             relaunchedFrame.matched
                 ? 'a new Terminal window is visible after the quit'
-                : 'no window appeared after clicking Terminal in the dock',
+                : 'no window appeared after clicking Start',
         );
 
         if (relaunchedFrame.matched) {
@@ -1148,6 +1130,144 @@ async function main() {
             pageTables.length >= 2
                 ? `first CR3 ${pageTables[0]}, relaunched CR3 ${pageTables.at(-1)}`
                 : 'the relaunched process never entered Ring 3',
+        );
+
+        // ----------------------------------------------------
+        // File Explorer: the Files button starts the second
+        // userspace application, which lists the boot volume.
+        // ----------------------------------------------------
+
+        // The relaunched Terminal owns the only window, so close it
+        // before asking the idle desktop for another application.
+        await moveTo(closeButton.x, closeButton.y);
+        await clickLeft();
+
+        await pollFrame(qmp, 'closed-again.ppm', windowHidden, 15_000);
+
+        const explorerButtonCenter = {
+            // Chrome layout: screen width - tray (76) - gap (6) - half
+            // of the 58 pixel Files button.
+            x: before.width - 76 - 6 - 29,
+            y: taskbar.y + 15,
+        };
+
+        const isExplorerBackground = (pixel) => closeTo(pixel, [0x1e, 0x1e, 0x26], 6);
+
+        await moveTo(explorerButtonCenter.x, explorerButtonCenter.y);
+        await clickLeft();
+
+        const explorerFrame = await pollFrame(
+            qmp,
+            'explorer.ppm',
+            (frame) => countPixels(frame, WINDOW_INSIDE, isExplorerBackground) > 100_000,
+            25_000,
+        );
+
+        check(
+            'Files button opens the File Explorer',
+            explorerFrame.matched && readSerial().includes('DESKTOP: launching explorer'),
+            explorerFrame.matched
+                ? 'the File Explorer window is on screen'
+                : 'no File Explorer window appeared after clicking Files',
+        );
+
+        const explorerLog = readSerial();
+
+        check(
+            'File Explorer lists the boot volume',
+            /SYS_FS_LIST_DIR: .*bytes=0x[0-9a-f]+/i.test(explorerLog),
+            explorerLog.match(/SYS_FS_LIST_DIR:[^\n]*/i)?.[0] ??
+                'no SYS_FS_LIST_DIR in the serial log',
+        );
+
+        if (explorerFrame.matched) {
+            writePng(path.join(OUT_DIR, 'screen-explorer.png'), explorerFrame.image);
+        }
+
+        // Open the first row (DOCS/ sorts before the files), then come back
+        // with Up: the preview click below then also proves navigation.
+        await moveTo(WINDOW_X + 120, WINDOW_Y + 106 + 10);
+        await clickLeft();
+
+        const directoryLog = await waitForSerial('SYS_FS_LIST_DIR: DOCS/', 15_000);
+
+        check(
+            'clicking a directory lists its contents',
+            directoryLog !== null,
+            directoryLog?.match(/SYS_FS_LIST_DIR: DOCS\/[^\n]*/i)?.[0] ??
+                'no directory listing for DOCS/',
+        );
+
+        await moveTo(WINDOW_X + 18 + 23, WINDOW_Y + 58 + 10);
+        await clickLeft();
+
+        await sleep(300);
+
+        // Click the second row (HELLO.TXT) to preview it.
+        await moveTo(WINDOW_X + 120, WINDOW_Y + 106 + 22 + 10);
+        await clickLeft();
+
+        const previewLog = await waitForSerial('SYS_FS_READ: HELLO.TXT', 15_000);
+
+        check(
+            'clicking a file previews it',
+            previewLog !== null,
+            previewLog?.match(/SYS_FS_READ:[^\n]*/i)?.[0] ??
+                'no SYS_FS_READ after clicking the file',
+        );
+
+        const previewPane = {
+            // Inside the pane border: only the preview text is bright here.
+            x: WINDOW_X + 432,
+            y: WINDOW_Y + 94,
+            width: 250,
+            height: 312,
+        };
+
+        const previewFrame = await pollFrame(
+            qmp,
+            'explorer-preview.ppm',
+            (frame) => countPixels(frame, previewPane, (pixel) => brightness(pixel) > 200) > 2_000,
+            10_000,
+        );
+
+        check(
+            'the preview pane shows the file contents',
+            previewFrame.matched,
+            previewFrame.matched
+                ? 'preview text is on screen'
+                : 'no preview text appeared in the pane',
+        );
+
+        if (previewFrame.matched) {
+            writePng(path.join(OUT_DIR, 'screen-explorer-preview.png'), previewFrame.image);
+        }
+
+        // Close the explorer again: its window sits where the terminal
+        // window was, so the same control coordinates apply. A click can be
+        // lost while the application is redrawing, so retry a few times.
+        let explorerClosed = { matched: false };
+
+        await sleep(500);
+
+        for (let attempt = 0; attempt < 3 && !explorerClosed.matched; attempt += 1) {
+            await moveTo(closeButton.x, closeButton.y);
+            await clickLeft();
+
+            explorerClosed = await pollFrame(
+                qmp,
+                'explorer-closed.ppm',
+                (frame) => countPixels(frame, WINDOW_INSIDE, isExplorerBackground) < 5_000,
+                6_000,
+            );
+        }
+
+        check(
+            'closing the File Explorer returns to the desktop',
+            explorerClosed.matched,
+            explorerClosed.matched
+                ? 'File Explorer removed from the desktop'
+                : 'File Explorer is still visible after the close click',
         );
     } finally {
         if (qmp) {
@@ -1189,12 +1309,15 @@ async function main() {
         for (const frame of [
             'before.ppm',
             'after.ppm',
-            'hover.ppm',
             'controls.ppm',
             'minimized.ppm',
             'restored.ppm',
             'closed.ppm',
             'relaunched.ppm',
+            'closed-again.ppm',
+            'explorer.ppm',
+            'explorer-preview.ppm',
+            'explorer-closed.ppm',
         ]) {
             fs.rmSync(path.join(OUT_DIR, frame), { force: true });
         }
@@ -1204,8 +1327,12 @@ async function main() {
     console.log('All desktop checks passed.');
     console.log(`serial log: ${SERIAL_LOG}`);
     console.log(
-        `screenshots: ${path.join(OUT_DIR, 'screen.png')}, ${path.join(OUT_DIR, 'screen-hover.png')}, ` +
-            `${path.join(OUT_DIR, 'screen-closed.png')}, ${path.join(OUT_DIR, 'screen-relaunched.png')}`,
+        `screenshots: ${path.join(OUT_DIR, 'screen.png')}, ` +
+            `${path.join(OUT_DIR, 'screen-controls.png')}, ` +
+            `${path.join(OUT_DIR, 'screen-closed.png')}, ` +
+            `${path.join(OUT_DIR, 'screen-relaunched.png')}, ` +
+            `${path.join(OUT_DIR, 'screen-explorer.png')}, ` +
+            `${path.join(OUT_DIR, 'screen-explorer-preview.png')}`,
     );
 }
 

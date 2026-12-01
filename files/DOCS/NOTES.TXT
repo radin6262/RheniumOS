@@ -1,0 +1,4 @@
+Subdirectories work too.
+
+The volume is copied recursively, so this file is readable as
+cat DOCS/NOTES.TXT from the Terminal.

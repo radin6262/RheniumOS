@@ -38,6 +38,28 @@ pub const SYS_WINDOW_BUFFER: u64 = 107;
 // Sets the title the compositor shows in the window's title bar.
 pub const SYS_SET_WINDOW_TITLE: u64 = 108;
 
+// ============================================================
+// Filesystem syscalls
+// ============================================================
+
+// Writes "name<TAB>size<LF>" for every root entry of the mounted FAT
+// volume into the user buffer (rdi, rsi = buffer, length).
+// Returns the number of bytes written, or u64::MAX on error.
+pub const SYS_FS_LIST: u64 = 200;
+
+// Reads a file from the mounted FAT volume.
+// rdi, rsi = path, path length
+// rdx, rcx = destination buffer, buffer length
+// Returns the number of bytes read, or u64::MAX on error.
+pub const SYS_FS_READ: u64 = 201;
+
+// Writes "name<TAB>size<LF>" for every entry of a directory into the user
+// buffer. Directory names end with a slash.
+// rdi, rsi = path, path length (0 or empty for the volume root)
+// rdx, rcx = buffer, buffer length
+// Returns the number of bytes written, or u64::MAX on error.
+pub const SYS_FS_LIST_DIR: u64 = 202;
+
 /// Longest window title the compositor stores.
 const MAX_WINDOW_TITLE_LENGTH: usize = 64;
 
@@ -334,7 +356,7 @@ rusty_syscall_halt:
 
     // No userspace process is left: hand control to the idle
     // desktop, which keeps input and compositing alive and can
-    // relaunch Terminal from the dock.
+    // relaunch Terminal from the Start button.
     call rusty_desktop_idle
 
 rusty_syscall_halt_loop:
@@ -430,6 +452,12 @@ extern "C" fn rusty_syscall_dispatch(
         SYS_WINDOW_BUFFER => syscall_window_buffer(frame),
 
         SYS_SET_WINDOW_TITLE => syscall_set_window_title(frame),
+
+        SYS_FS_LIST => syscall_fs_list(frame),
+
+        SYS_FS_READ => syscall_fs_read(frame),
+
+        SYS_FS_LIST_DIR => syscall_fs_list_dir(frame),
 
         _ => ENOSYS,
     }
@@ -1255,9 +1283,9 @@ fn syscall_window_buffer(frame: &SyscallFrame) -> u64 {
 // rdx = title length
 // ============================================================
 //
-// The compositor draws this text in the window's title bar and in
-// the menu bar, so applications should set it right after creating
-// a window.
+// The compositor draws this text in the window's title bar and on
+// its taskbar button, so applications should set it right after
+// creating a window.
 //
 
 fn syscall_set_window_title(frame: &SyscallFrame) -> u64 {
@@ -1330,6 +1358,228 @@ fn syscall_set_window_title(frame: &SyscallFrame) -> u64 {
     );
 
     1
+}
+
+// ============================================================
+// SYS_FS_LIST (#200)
+// rdi = buffer pointer
+// rsi = buffer length
+// ============================================================
+//
+// Writes "name<TAB>size<LF>" for every entry in the root directory of the
+// FAT volume mounted by the kernel. Returns the number of bytes written.
+//
+
+fn syscall_fs_list(frame: &SyscallFrame) -> u64 {
+    let address = frame.rdi;
+
+    let Ok(length) = usize::try_from(frame.rsi) else {
+        return u64::MAX;
+    };
+
+    if length == 0 {
+        return 0;
+    }
+
+    if !unsafe {
+        crate::memory::validate_user_range(
+            crate::memory::current_level_4_frame(),
+            address,
+            length,
+            true,
+        )
+    } {
+        crate::serial::write_str("SYS_FS_LIST: invalid user buffer\n");
+
+        return u64::MAX;
+    }
+
+    let buffer =
+        unsafe { core::slice::from_raw_parts_mut(address as *mut u8, length) };
+
+    match crate::fs::list(buffer) {
+        Ok(written) => {
+            crate::serial::write_str("SYS_FS_LIST: bytes=");
+            crate::serial::write_usize(written);
+            crate::serial::write_str("\n");
+
+            written as u64
+        }
+
+        Err(_) => u64::MAX,
+    }
+}
+
+// ============================================================
+// SYS_FS_READ (#201)
+// rdi = path pointer
+// rsi = path length
+// rdx = destination buffer
+// rcx = buffer length
+// ============================================================
+//
+// Reads a file from the mounted FAT volume into userspace. Returns the number
+// of bytes read, which is short when the file ends or the buffer fills.
+//
+
+fn syscall_fs_read(frame: &SyscallFrame) -> u64 {
+    let path_address = frame.rdi;
+
+    let Ok(path_length) = usize::try_from(frame.rsi) else {
+        return u64::MAX;
+    };
+
+    let buffer_address = frame.rdx;
+
+    let Ok(buffer_length) = usize::try_from(frame.rcx) else {
+        return u64::MAX;
+    };
+
+    if path_length == 0 || path_length > crate::fs::MAX_PATH_LENGTH || buffer_length == 0 {
+        return u64::MAX;
+    }
+
+    let level_4 = crate::memory::current_level_4_frame();
+
+    if !unsafe {
+        crate::memory::validate_user_range(
+            level_4,
+            path_address,
+            path_length,
+            false,
+        )
+    } || !unsafe {
+        crate::memory::validate_user_range(
+            level_4,
+            buffer_address,
+            buffer_length,
+            true,
+        )
+    } {
+        crate::serial::write_str("SYS_FS_READ: invalid user range\n");
+
+        return u64::MAX;
+    }
+
+    let path_bytes =
+        unsafe { core::slice::from_raw_parts(path_address as *const u8, path_length) };
+
+    let Ok(path) = core::str::from_utf8(path_bytes) else {
+        return u64::MAX;
+    };
+
+    let buffer =
+        unsafe { core::slice::from_raw_parts_mut(buffer_address as *mut u8, buffer_length) };
+
+    let result = crate::fs::read_file(path, buffer);
+
+    crate::serial::write_str("SYS_FS_READ: ");
+    crate::serial::write_str(path);
+    crate::serial::write_str(" bytes=");
+
+    match result {
+        Ok(read) => {
+            crate::serial::write_usize(read);
+            crate::serial::write_str("\n");
+
+            read as u64
+        }
+
+        Err(_) => {
+            crate::serial::write_str("error\n");
+
+            u64::MAX
+        }
+    }
+}
+
+// ============================================================
+// SYS_FS_LIST_DIR (#202)
+// rdi = path pointer
+// rsi = path length (0 for the volume root)
+// rdx = destination buffer
+// rcx = buffer length
+// ============================================================
+//
+// Lists any directory of the mounted volume, which is what the File Explorer
+// uses to walk the tree. Directory entries end with `/` in the listing.
+//
+
+fn syscall_fs_list_dir(frame: &SyscallFrame) -> u64 {
+    let path_address = frame.rdi;
+
+    let Ok(path_length) = usize::try_from(frame.rsi) else {
+        return u64::MAX;
+    };
+
+    let buffer_address = frame.rdx;
+
+    let Ok(buffer_length) = usize::try_from(frame.rcx) else {
+        return u64::MAX;
+    };
+
+    if path_length > crate::fs::MAX_PATH_LENGTH || buffer_length == 0 {
+        return u64::MAX;
+    }
+
+    let level_4 = crate::memory::current_level_4_frame();
+
+    if path_length > 0
+        && !unsafe {
+            crate::memory::validate_user_range(level_4, path_address, path_length, false)
+        }
+    {
+        crate::serial::write_str("SYS_FS_LIST_DIR: invalid path range\n");
+
+        return u64::MAX;
+    }
+
+    if !unsafe {
+        crate::memory::validate_user_range(level_4, buffer_address, buffer_length, true)
+    } {
+        crate::serial::write_str("SYS_FS_LIST_DIR: invalid user buffer\n");
+
+        return u64::MAX;
+    }
+
+    let path_bytes = if path_length == 0 {
+        &[][..]
+    } else {
+        unsafe { core::slice::from_raw_parts(path_address as *const u8, path_length) }
+    };
+
+    let Ok(path) = core::str::from_utf8(path_bytes) else {
+        return u64::MAX;
+    };
+
+    let buffer =
+        unsafe { core::slice::from_raw_parts_mut(buffer_address as *mut u8, buffer_length) };
+
+    match crate::fs::list_dir(path, buffer) {
+        Ok(written) => {
+            crate::serial::write_str("SYS_FS_LIST_DIR: ");
+
+            if path.is_empty() {
+                crate::serial::write_str("/");
+            } else {
+                crate::serial::write_str(path);
+            }
+
+            crate::serial::write_str(" bytes=");
+
+            crate::serial::write_usize(written);
+
+            crate::serial::write_str("\n");
+
+            written as u64
+        }
+
+        Err(_) => {
+            crate::serial::write_str("SYS_FS_LIST_DIR: error\n");
+
+            u64::MAX
+        }
+    }
 }
 
 // ============================================================
@@ -1591,29 +1841,9 @@ fn syscall_click_rect(frame: &SyscallFrame) -> u64 {
 
     let height = frame.r10 as usize;
 
-    crate::serial::write_str("CLICK DEBUG: SYS_CLICK_RECT query (");
-
-    crate::serial::write_usize(x);
-
-    crate::serial::write_str(", ");
-
-    crate::serial::write_usize(y);
-
-    crate::serial::write_str(", ");
-
-    crate::serial::write_usize(width);
-
-    crate::serial::write_str(", ");
-
-    crate::serial::write_usize(height);
-
-    crate::serial::write_str(")\n");
-
     let mut wm_lock = crate::wm::WM.lock();
 
     let Some(ref mut compositor) = *wm_lock else {
-        crate::serial::write_str("CLICK DEBUG: SYS_CLICK_RECT -> NO COMPOSITOR\n");
-
         return 0;
     };
 

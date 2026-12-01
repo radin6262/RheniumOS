@@ -1476,6 +1476,26 @@ pub fn check_contiguous_physical(
 // Physical page-table access
 // ============================================================
 
+/// Mutable view of a page table, for changing entry flags.
+pub(super) unsafe fn page_table_from_frame_mut(
+    frame:
+    PhysFrame<Size4KiB>,
+) -> &'static mut PageTable {
+    let virtual_address =
+        physical_to_virtual(
+            frame
+                .start_address()
+                .as_u64(),
+        );
+
+    unsafe {
+        &mut *(
+            virtual_address
+                as *mut PageTable
+        )
+    }
+}
+
 pub(super) unsafe fn page_table_from_frame(
     frame:
     PhysFrame<Size4KiB>,
