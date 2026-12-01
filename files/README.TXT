@@ -9,3 +9,9 @@ Terminal reads it:
     cat HELLO.TXT print one
 
 Add files or subdirectories here and they appear on the next build.
+
+The files are providied to be packed by makeusb
+
+
+============== Info ==============
+the ramdisk may be modified via the makeusb rusty build tool.

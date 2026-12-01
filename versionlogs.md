@@ -1,3 +1,8 @@
+## Official Commit #6
+- Say hello to the all new makeusb tool. (A graphical user interface for flashing a USB for RustyOS.)
+- The UI style has changed to a Win2K style.
+- RAM disk has been added (FAT16).
+- A File Explorer has been added.
 ## Commit Official #5
 - replaced the removed USB stack with a from-scratch xHCI driver: PCI discovery,
   BAR sizing and MMIO mapping, firmware handoff, halt/reset, DCBAA, command,
