@@ -60,6 +60,21 @@ pub const SYS_FS_READ: u64 = 201;
 // Returns the number of bytes written, or u64::MAX on error.
 pub const SYS_FS_LIST_DIR: u64 = 202;
 
+// Returns the screen origin of a window, so an application can keep
+// hit-testing its own clicks after the window was dragged.
+//
+// rdi = window id
+// Returns (y << 32) | x with both halves two's complement i32, or
+// u64::MAX when the window does not exist.
+pub const SYS_WINDOW_ORIGIN: u64 = 203;
+
+// Milliseconds since boot.
+//
+// The PIT tick runs at 1 kHz, so the tick count is already a
+// millisecond clock. Applications that keep time (a game, a clock)
+// have no other source.
+pub const SYS_UPTIME: u64 = 204;
+
 /// Longest window title the compositor stores.
 const MAX_WINDOW_TITLE_LENGTH: usize = 64;
 
@@ -392,6 +407,18 @@ extern "C" fn rusty_syscall_dispatch(
 
     service_mouse();
 
+    // --------------------------------------------------------
+    // Start menu / taskbar launch request.
+    //
+    // Spawning here is what allows several applications to run at
+    // the same time: the request becomes a Ready process and the
+    // running application keeps executing.
+    // --------------------------------------------------------
+
+    if let Some(request) = crate::wm::take_launch_request() {
+        crate::launch_app::spawn_request(request);
+    }
+
     let frame = unsafe { &mut *frame };
 
     let interrupt = unsafe { &mut *interrupt };
@@ -414,7 +441,9 @@ extern "C" fn rusty_syscall_dispatch(
         };
     }
 
-    match frame.rax {
+    let syscall_number = frame.rax;
+
+    let result = match syscall_number {
         SYS_EXIT => syscall_exit(frame, interrupt),
 
         SYS_YIELD => syscall_yield(frame, interrupt),
@@ -459,13 +488,57 @@ extern "C" fn rusty_syscall_dispatch(
 
         SYS_FS_LIST_DIR => syscall_fs_list_dir(frame),
 
+        SYS_WINDOW_ORIGIN => syscall_window_origin(frame),
+
+        SYS_UPTIME => crate::timer::ticks(),
+
         _ => ENOSYS,
+    };
+
+    // --------------------------------------------------------
+    // Cooperative scheduling point.
+    //
+    // The input and sleep syscalls are the points where an
+    // application waits for something. Handing the CPU to another
+    // process here is what lets two windows stay alive at once.
+    // --------------------------------------------------------
+
+    match syscall_number {
+        SYS_CLICK | SYS_CLICK_RECT | SYS_SLEEP => cooperative_yield(frame, interrupt, result),
+
+        _ => result,
     }
 }
 
 // ============================================================
 // SYS_EXIT
 // ============================================================
+
+/// Give another Ready process a turn, keeping this syscall's result
+/// in RAX so the caller sees it when it is scheduled again.
+fn cooperative_yield(
+    frame: &mut SyscallFrame,
+    interrupt: &mut UserInterruptFrame,
+    result: u64,
+) -> u64 {
+    if !crate::process::another_ready() {
+        return result;
+    }
+
+    frame.rax = result;
+
+    let current_context = save_context(frame, interrupt);
+
+    match crate::process::yield_current(current_context) {
+        ScheduleResult::Switched(context) => {
+            load_context(context, frame, interrupt);
+
+            SYSCALL_SWITCH
+        }
+
+        ScheduleResult::NoProcess => result,
+    }
+}
 
 fn syscall_exit(frame: &mut SyscallFrame, interrupt: &mut UserInterruptFrame) -> u64 {
     let status = frame.rdi;
@@ -649,6 +722,26 @@ fn syscall_read(frame: &mut SyscallFrame, interrupt: &mut UserInterruptFrame) ->
         );
 
         return u64::MAX;
+    }
+
+    // --------------------------------------------------------
+    // Only the application in front receives keystrokes.
+    //
+    // Several applications can sit in SYS_READ at the same time, so
+    // without this check the first one to poll would take keys that
+    // were meant for the window the user is typing into.
+    // --------------------------------------------------------
+
+    if let Some(focused) =
+        crate::wm::focused_owner_pid()
+    {
+        if let Some(current) =
+            crate::process::current_pid()
+        {
+            if focused != current {
+                return 0;
+            }
+        }
     }
 
     // --------------------------------------------------------
@@ -987,6 +1080,14 @@ fn non_letter_ascii(key: crate::input::Key, shift: bool) -> u8 {
         Key::Tab => b'\t',
         Key::Enter => b'\n',
         Key::Backspace => 0x08,
+
+        // Arrow keys. Text surfaces have no glyph for these control
+        // codes; the games read them as movement. Left..Up map to
+        // DC1..DC4.
+        Key::Left => 0x11,
+        Key::Right => 0x12,
+        Key::Down => 0x13,
+        Key::Up => 0x14,
 
         // Top row digits.
         Key::Num1 => if shift { b'!' } else { b'1' },
@@ -1791,6 +1892,36 @@ fn syscall_flush_screen() -> u64 {
     } else {
         0
     }
+}
+
+// ============================================================
+// SYS_WINDOW_ORIGIN (#203)
+// rdi = window id
+// ============================================================
+//
+// A window can be moved by dragging its title bar, so the screen
+// position it was created at is only the starting point. Applications
+// ask here before hit-testing their own clicks.
+// ============================================================
+
+fn syscall_window_origin(frame: &SyscallFrame) -> u64 {
+    let window_id = frame.rdi;
+
+    let wm_lock = crate::wm::WM.lock();
+
+    let Some(ref compositor) = *wm_lock else {
+        return u64::MAX;
+    };
+
+    let Some(window) = compositor.windows.get(&window_id) else {
+        return u64::MAX;
+    };
+
+    let x = window.x as u32 as u64;
+
+    let y = window.y as u32 as u64;
+
+    (y << 32) | x
 }
 
 // ============================================================

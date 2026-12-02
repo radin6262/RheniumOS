@@ -29,7 +29,7 @@ The installer will write the image to your USB drive and verify it when finished
 - Cooperative process scheduler
 - Framebuffer graphics, window manager and compositor
 - Shared memory window buffers for efficient rendering
-- macOS-inspired desktop with a menu bar, dock and window decorations
+- Windows 2k inspired desktop
 - PS/2 keyboard and mouse support
 - Custom xHCI USB host controller driver
 - USB HID keyboards, mice and tablets
@@ -37,7 +37,7 @@ The installer will write the image to your USB drive and verify it when finished
 - Hotplug support on root ports
 - Composite HID and non-boot HID report parsing
 - FAT16 RAM disk and built-in file explorer
-- `makeusb`, a graphical USB installer with a Windows 2000-inspired UI
+- `makeusb`, a graphical USB installer for rusty img files.
 
 
 

@@ -107,6 +107,39 @@ const FILES_BUTTON_WIDTH: usize = 58;
 /// Gap between the task buttons and the Files button.
 const FILES_BUTTON_GAP: i64 = 6;
 
+/// Width of the Start menu panel.
+const START_MENU_WIDTH: usize = 190;
+
+/// Width of the vertical system banner down the left of the menu.
+const START_MENU_SIDEBAR_WIDTH: i64 = 24;
+
+/// Padding above the first entry and below the last.
+const START_MENU_PADDING: i64 = 5;
+
+/// Height of one program entry in the Start menu.
+const START_MENU_ITEM_HEIGHT: i64 = 34;
+
+/// Side of a program icon in the Start menu.
+const START_MENU_ICON_SIZE: i64 = 26;
+
+/// Top and bottom of the vertical banner gradient.
+const SIDEBAR_TOP: u32 = 0x000080;
+
+const SIDEBAR_BOTTOM: u32 = 0x0F84D0;
+
+/// Folder icon colors.
+const FOLDER_TAB: u32 = 0xE0A800;
+
+const FOLDER: u32 = 0xFFD75E;
+
+const FOLDER_LIGHT: u32 = 0xFFE9A3;
+
+const FOLDER_DARK: u32 = 0x8A6D00;
+
+/// Programs listed in the Start menu, top to bottom.
+pub const START_MENU_ITEMS: [&str; 4] =
+    ["Terminal", "File Explorer", "Notepad", "Tetris"];
+
 // ============================================================
 // Window frame geometry
 // ============================================================
@@ -270,6 +303,70 @@ impl TaskbarLayout {
             TRAY_WIDTH,
             TASKBAR_BUTTON_HEIGHT,
         )
+    }
+
+    /// Rectangle of the Start menu panel, which sits above the Start
+    /// button and grows upward like the Windows 2000 menu.
+    pub fn start_menu_rect(
+        &self,
+    ) -> (i64, i64, usize, usize) {
+        let height =
+            START_MENU_PADDING * 2
+                + START_MENU_ITEM_HEIGHT
+                    * START_MENU_ITEMS.len() as i64;
+
+        (
+            self.start_x,
+            self.y - height - 1,
+            START_MENU_WIDTH,
+            height as usize,
+        )
+    }
+
+    /// Whether a screen point lies on the open Start menu.
+    pub fn start_menu_contains(
+        &self,
+        x: i64,
+        y: i64,
+    ) -> bool {
+        let (menu_x, menu_y, width, height) =
+            self.start_menu_rect();
+
+        x >= menu_x
+            && x < menu_x + width as i64
+            && y >= menu_y
+            && y < menu_y + height as i64
+    }
+
+    /// Which Start menu entry lies under a screen point.
+    pub fn start_menu_item_at(
+        &self,
+        x: i64,
+        y: i64,
+    ) -> Option<usize> {
+        if !self.start_menu_contains(x, y) {
+            return None;
+        }
+
+        let (_, menu_y, _, _) =
+            self.start_menu_rect();
+
+        let first_y =
+            menu_y + START_MENU_PADDING;
+
+        if y < first_y {
+            return None;
+        }
+
+        let index =
+            ((y - first_y) / START_MENU_ITEM_HEIGHT)
+                as usize;
+
+        if index < START_MENU_ITEMS.len() {
+            Some(index)
+        } else {
+            None
+        }
     }
 }
 
@@ -648,6 +745,157 @@ impl Chrome {
             TEXT_BLACK,
             1,
         );
+    }
+
+    // ========================================================
+    // Start menu
+    // ========================================================
+
+    /// Draw the open Start menu above the taskbar.
+    ///
+    /// Windows 98 layout: a vertical gradient banner with the rotated
+    /// system name down the left edge, and one icon plus label per
+    /// program, with the flat navy highlight under the pointer.
+    pub fn draw_start_menu(
+        &mut self,
+        surface: &mut Surface,
+        mouse_x: i64,
+        mouse_y: i64,
+    ) {
+        let layout =
+            self.taskbar_layout();
+
+        let (x, y, width, height) =
+            layout.start_menu_rect();
+
+        // ----------------------------------------------------
+        // Panel
+        // ----------------------------------------------------
+
+        surface.rect(
+            x,
+            y,
+            width,
+            height,
+            FACE,
+            0xFF,
+        );
+
+        draw_bevel(
+            surface,
+            x,
+            y,
+            width,
+            height,
+            true,
+        );
+
+        // ----------------------------------------------------
+        // Vertical banner
+        // ----------------------------------------------------
+
+        let sidebar_x =
+            x + 2;
+
+        let sidebar_y =
+            y + 2;
+
+        let sidebar_height =
+            height.saturating_sub(4) as i64;
+
+        for row in 0..sidebar_height {
+            let t =
+                (row * 255
+                    / sidebar_height.max(1)) as u32;
+
+            surface.row(
+                sidebar_x,
+                sidebar_y + row,
+                START_MENU_SIDEBAR_WIDTH as usize,
+                mix(
+                    SIDEBAR_TOP,
+                    SIDEBAR_BOTTOM,
+                    t,
+                ),
+                0xFF,
+            );
+        }
+
+        // The name reads bottom to top, like the Windows 98 banner.
+        draw_sidebar_text(
+            surface,
+            sidebar_x + START_MENU_SIDEBAR_WIDTH - 6,
+            sidebar_y + sidebar_height - 10,
+            "RustyOS",
+        );
+
+        // ----------------------------------------------------
+        // Program entries
+        // ----------------------------------------------------
+
+        let mut item_y =
+            y + START_MENU_PADDING;
+
+        let item_left =
+            x + START_MENU_SIDEBAR_WIDTH;
+
+        let item_width =
+            width
+                - START_MENU_SIDEBAR_WIDTH as usize;
+
+        for (index, label) in
+            START_MENU_ITEMS.iter().enumerate()
+        {
+            let hovered =
+                mouse_x >= item_left
+                    && mouse_x < x + width as i64
+                    && mouse_y >= item_y
+                    && mouse_y
+                        < item_y
+                            + START_MENU_ITEM_HEIGHT;
+
+            if hovered {
+                surface.rect(
+                    item_left,
+                    item_y,
+                    item_width,
+                    START_MENU_ITEM_HEIGHT as usize,
+                    TITLE_ACTIVE_START,
+                    0xFF,
+                );
+            }
+
+            let icon_x =
+                item_left + 6;
+
+            let icon_y =
+                item_y
+                    + (START_MENU_ITEM_HEIGHT
+                        - START_MENU_ICON_SIZE)
+                        / 2;
+
+            draw_menu_icon(
+                surface,
+                index,
+                icon_x,
+                icon_y,
+            );
+
+            surface.text(
+                (icon_x + START_MENU_ICON_SIZE + 8) as usize,
+                (item_y + 8) as usize,
+                label,
+                if hovered {
+                    TEXT_WHITE
+                } else {
+                    TEXT_BLACK
+                },
+                1,
+            );
+
+            item_y +=
+                START_MENU_ITEM_HEIGHT;
+        }
     }
 
     // ========================================================
@@ -1382,6 +1630,353 @@ fn draw_control_glyph(
                 );
             }
         }
+    }
+}
+
+// ============================================================
+// Start menu banner text
+// ============================================================
+//
+// The system name in the banner is rotated a quarter turn: the
+// glyph bitmaps come straight from the font rasterizer, so each
+// covered pixel is placed one step further up the banner and its
+// rows run out to the left of the vertical baseline.
+
+fn draw_sidebar_text(
+    surface: &mut Surface,
+    baseline_x: i64,
+    bottom_y: i64,
+    text: &str,
+) {
+    let pixel_size =
+        13.0f32;
+
+    let mut cursor =
+        bottom_y as f32;
+
+    for character in text.chars() {
+        let advance =
+            crate::font::advance(
+                character,
+                pixel_size,
+            )
+            .max(1.0);
+
+        if let Some((
+            metrics,
+            bitmap,
+        )) = crate::font::rasterize(
+            character,
+            pixel_size,
+        ) {
+            for glyph_y in 0..metrics.height {
+                let x =
+                    baseline_x
+                        + metrics.offset_y as i64
+                        + glyph_y as i64;
+
+                for glyph_x in 0..metrics.width {
+                    let coverage =
+                        bitmap[glyph_y * metrics.width + glyph_x];
+
+                    if coverage == 0 {
+                        continue;
+                    }
+
+                    let y =
+                        cursor as i64
+                            - metrics.offset_x as i64
+                            - glyph_x as i64;
+
+                    surface.put(x, y, WHITE, coverage);
+
+                    // A second pass one pixel across fakes bold.
+                    surface.put(x + 1, y, WHITE, coverage);
+                }
+            }
+        }
+
+        cursor -= advance;
+    }
+}
+
+// ============================================================
+// Start menu icons
+// ============================================================
+//
+// Small 26x26 illustrations in the spirit of the Windows 98 set:
+// a monitor with a prompt, a folder and a lined notepad page.
+
+fn draw_menu_icon(
+    surface: &mut Surface,
+    index: usize,
+    x: i64,
+    y: i64,
+) {
+    match index {
+        0 => draw_terminal_icon(surface, x, y),
+
+        1 => draw_folder_icon(surface, x, y),
+
+        2 => draw_notepad_icon(surface, x, y),
+
+        _ => draw_tetris_icon(surface, x, y),
+    }
+}
+
+fn draw_terminal_icon(
+    surface: &mut Surface,
+    x: i64,
+    y: i64,
+) {
+    // Monitor bezel.
+    surface.rect(
+        x,
+        y + 2,
+        26,
+        20,
+        FACE_LIGHT,
+        0xFF,
+    );
+
+    draw_bevel(
+        surface,
+        x,
+        y + 2,
+        26,
+        20,
+        true,
+    );
+
+    // Screen.
+    surface.rect(
+        x + 3,
+        y + 5,
+        20,
+        14,
+        0x101010,
+        0xFF,
+    );
+
+    // Prompt ">".
+    surface.rect(
+        x + 6,
+        y + 7,
+        2,
+        2,
+        0xE8E8E8,
+        0xFF,
+    );
+
+    surface.rect(
+        x + 7,
+        y + 8,
+        2,
+        2,
+        0xE8E8E8,
+        0xFF,
+    );
+
+    surface.rect(
+        x + 6,
+        y + 9,
+        2,
+        2,
+        0xE8E8E8,
+        0xFF,
+    );
+
+    // Cursor.
+    surface.rect(
+        x + 11,
+        y + 11,
+        6,
+        2,
+        0xE8E8E8,
+        0xFF,
+    );
+
+    // Stand.
+    surface.rect(
+        x + 8,
+        y + 22,
+        10,
+        3,
+        SHADOW,
+        0xFF,
+    );
+
+    surface.rect(
+        x + 5,
+        y + 24,
+        16,
+        2,
+        FACE,
+        0xFF,
+    );
+}
+
+fn draw_folder_icon(
+    surface: &mut Surface,
+    x: i64,
+    y: i64,
+) {
+    // Tab.
+    surface.rect(
+        x + 1,
+        y + 3,
+        11,
+        5,
+        FOLDER_TAB,
+        0xFF,
+    );
+
+    // Body.
+    surface.rect(
+        x + 1,
+        y + 7,
+        24,
+        17,
+        FOLDER,
+        0xFF,
+    );
+
+    // Top edge catches the light.
+    surface.row(
+        x + 1,
+        y + 7,
+        24,
+        FOLDER_LIGHT,
+        0xFF,
+    );
+
+    // Shadow down the right and along the bottom.
+    surface.rect(
+        x + 24,
+        y + 8,
+        1,
+        16,
+        FOLDER_DARK,
+        0xFF,
+    );
+
+    surface.row(
+        x + 1,
+        y + 23,
+        24,
+        FOLDER_DARK,
+        0xFF,
+    );
+}
+
+fn draw_notepad_icon(
+    surface: &mut Surface,
+    x: i64,
+    y: i64,
+) {
+    // Page.
+    surface.rect(
+        x + 4,
+        y + 1,
+        18,
+        24,
+        WHITE,
+        0xFF,
+    );
+
+    // Edge shadow.
+    surface.row(
+        x + 4,
+        y + 1,
+        18,
+        SHADOW,
+        0xFF,
+    );
+
+    surface.rect(
+        x + 21,
+        y + 1,
+        1,
+        24,
+        SHADOW,
+        0xFF,
+    );
+
+    // Ruled lines.
+    for line in 0..4 {
+        surface.row(
+            x + 7,
+            y + 7 + line * 4,
+            12,
+            0x2A5BD7,
+            0xFF,
+        );
+    }
+}
+
+fn draw_tetris_icon(
+    surface: &mut Surface,
+    x: i64,
+    y: i64,
+) {
+    // Sunken playing field.
+    surface.rect(
+        x + 1,
+        y + 2,
+        24,
+        22,
+        0x10,
+        0xFF,
+    );
+
+    draw_bevel(
+        surface,
+        x + 1,
+        y + 2,
+        24,
+        22,
+        false,
+    );
+
+    // Two tetrominoes resting on the floor of the field.
+    let block =
+        4i64;
+
+    let origin_x =
+        x + 4;
+
+    let origin_y =
+        y + 6;
+
+    let cyan =
+        0x28C8E0u32;
+
+    let yellow =
+        0xF0C028u32;
+
+    for (col, row) in [
+        (0, 0),
+        (0, 1),
+        (1, 1),
+        (2, 1),
+        (2, 2),
+        (3, 2),
+    ] {
+        let color =
+            if col >= 2 {
+                yellow
+            } else {
+                cyan
+            };
+
+        surface.rect(
+            origin_x + col * block,
+            origin_y + row * block,
+            block as usize,
+            block as usize,
+            color,
+            0xFF,
+        );
     }
 }
 

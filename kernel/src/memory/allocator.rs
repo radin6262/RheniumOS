@@ -595,7 +595,11 @@ for KernelAllocator {
     ) {
         // Page aligned, whole-page blocks are recyclable. Everything
         // else still uses the monotonic allocation path.
+        // Only page aligned blocks can join the list: page frame
+        // allocations are handed back as `PhysFrame`s, which reject an
+        // unaligned start address.
         if ptr.is_null()
+            || (ptr as usize) & (PAGE_SIZE as usize - 1) != 0
             || layout.align() > PAGE_SIZE as usize
             || layout.size() & (PAGE_SIZE as usize - 1) != 0
         {

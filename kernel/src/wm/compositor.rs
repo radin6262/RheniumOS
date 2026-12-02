@@ -90,6 +90,24 @@ pub enum LaunchRequest {
     Terminal,
 
     Explorer,
+
+    Notepad,
+
+    Tetris,
+}
+
+/// An in-progress title bar drag.
+///
+/// The offset is the distance from the pointer to the window's
+/// top-left corner when the drag started, so the window follows the
+/// pointer without jumping.
+#[derive(Clone, Copy)]
+struct DragState {
+    id: u64,
+
+    offset_x: i64,
+
+    offset_y: i64,
 }
 
 pub struct Compositor {
@@ -145,8 +163,21 @@ pub struct Compositor {
     exit_pid: Option<u64>,
 
     /// Set when Start or Files is clicked and no window of that
-    /// application is left. The idle desktop starts a fresh copy.
+    /// application is left. The idle desktop or the syscall path
+    /// starts a fresh copy.
     launch_requested: Option<LaunchRequest>,
+
+    /// Whether the Start menu popup is showing.
+    start_menu_open: bool,
+
+    /// Start menu entry under the pointer.
+    ///
+    /// Only a change of entry recomposites the desktop, so moving the
+    /// pointer over the open menu stays cheap.
+    start_menu_hover: Option<usize>,
+
+    /// Window being moved by dragging its title bar.
+    drag: Option<DragState>,
 
     /// Screen position where the current left-button press
     /// started.
@@ -270,6 +301,12 @@ impl Compositor {
                 exit_pid: None,
 
                 launch_requested: None,
+
+                start_menu_open: false,
+
+                start_menu_hover: None,
+
+                drag: None,
 
                 click_start_x: initial_mouse_x,
 
@@ -489,6 +526,20 @@ impl Compositor {
             .map(|window| window.id)
     }
 
+    /// Process that owns the focused window, so keystrokes go to the
+    /// application the user is looking at instead of to whichever
+    /// process happens to poll first.
+    pub fn focused_owner_pid(
+        &self,
+    ) -> Option<u64> {
+        let id =
+            self.focused_visible_id()?;
+
+        self.windows
+            .get(&id)
+            .map(|window| window.owner_pid)
+    }
+
     /// Move a window to the top of the stack.
     fn raise_window(
         &mut self,
@@ -599,19 +650,41 @@ impl Compositor {
             self.chrome.taskbar_layout();
 
         // ----------------------------------------------------
-        // Taskbar: Start launches (or reveals) the Terminal, Files
-        // launches (or reveals) the File Explorer, and a task button
-        // restores and raises its window.
+        // Start menu.
+        //
+        // While it is open it owns the press: an entry starts (or
+        // reveals) an application, any other press just closes the
+        // menu without reaching the window underneath.
+        // ----------------------------------------------------
+
+        if self.start_menu_open {
+            self.start_menu_open = false;
+
+            self.start_menu_hover = None;
+
+            if let Some(index) =
+                layout.start_menu_item_at(x, y)
+            {
+                self.activate_start_item(index);
+            }
+
+            return PressResult {
+                consumed: true,
+                redraw: true,
+            };
+        }
+
+        // ----------------------------------------------------
+        // Taskbar: Start opens the menu, Files launches (or reveals)
+        // the File Explorer, and a task button restores and raises
+        // its window.
         // ----------------------------------------------------
 
         if y >= layout.y {
             if layout.start_contains(x, y) {
-                if !self.reveal_window_by_title(
-                    "Terminal",
-                ) {
-                    self.launch_requested =
-                        Some(LaunchRequest::Terminal);
-                }
+                self.start_menu_open = true;
+
+                self.start_menu_hover = None;
 
                 return PressResult {
                     consumed: true,
@@ -758,6 +831,10 @@ impl Compositor {
                                 Some(owner);
                         }
 
+                        if self.drag.map(|drag| drag.id) == Some(id) {
+                            self.drag = None;
+                        }
+
                         self.windows
                             .remove(&id);
                     }
@@ -786,6 +863,12 @@ impl Compositor {
             // Any other press focuses the window.
             // ------------------------------------------------
 
+            let origin_x =
+                window.x as i64;
+
+            let origin_y =
+                window.y as i64;
+
             let needs_raise =
                 self.focused_visible_id()
                     != Some(id);
@@ -794,13 +877,74 @@ impl Compositor {
                 self.raise_window(id);
             }
 
+            // ------------------------------------------------
+            // Title bar press: start moving the window.
+            // ------------------------------------------------
+
+            if in_title_bar {
+                let offset_x =
+                    x - origin_x;
+
+                let offset_y =
+                    y - origin_y;
+
+                self.drag =
+                    Some(DragState {
+                        id,
+                        offset_x,
+                        offset_y,
+                    });
+            }
+
             return PressResult {
                 consumed: in_title_bar,
-                redraw: needs_raise,
+                redraw: needs_raise || in_title_bar,
             };
         }
 
         PressResult::IGNORED
+    }
+
+    // ========================================================
+    // Start menu entries
+    // ========================================================
+
+    /// Open a Start menu entry: reveal the application's window when
+    /// it is already open, otherwise ask for a new process.
+    fn activate_start_item(
+        &mut self,
+        index: usize,
+    ) {
+        let request =
+            match index {
+                0 => LaunchRequest::Terminal,
+
+                1 => LaunchRequest::Explorer,
+
+                2 => LaunchRequest::Notepad,
+
+                3 => LaunchRequest::Tetris,
+
+                _ => return,
+            };
+
+        let title =
+            match request {
+                LaunchRequest::Terminal => "Terminal",
+
+                LaunchRequest::Explorer => "File Explorer",
+
+                LaunchRequest::Notepad => "Notepad",
+
+                LaunchRequest::Tetris => "Tetris",
+            };
+
+        if !self.reveal_window_by_title(
+            title,
+        ) {
+            self.launch_requested =
+                Some(request);
+        }
     }
 
     // ========================================================
@@ -865,6 +1009,73 @@ impl Compositor {
                             );
 
                     self.clamp_mouse();
+
+                    // ------------------------------------------------
+                    // Drag the window whose title bar is held.
+                    // ------------------------------------------------
+
+                    if self.left_button_down {
+                        if let Some(drag) = self.drag {
+                            let target_x =
+                                self.mouse_x as i64 - drag.offset_x;
+
+                            let target_y =
+                                self.mouse_y as i64 - drag.offset_y;
+
+                            if let Some(window) =
+                                self.windows.get_mut(&drag.id)
+                            {
+                                let max_x =
+                                    self.screen_width as i64 - 48;
+
+                                let max_y =
+                                    self.screen_height as i64
+                                        - super::chrome::TASKBAR_HEIGHT
+                                        - 8;
+
+                                let x = target_x.clamp(
+                                    -(window.width as i64) + 48,
+                                    max_x,
+                                ) as i32;
+
+                                let y = target_y.clamp(
+                                    super::chrome::TITLE_BAR_HEIGHT,
+                                    max_y,
+                                ) as i32;
+
+                                if x != window.x || y != window.y {
+                                    window.x = x;
+                                    window.y = y;
+
+                                    self.chrome_redraw = true;
+                                }
+                            }
+                        }
+                    }
+
+                    // ------------------------------------------------
+                    // Start menu hover.
+                    //
+                    // Only crossing into another entry needs a
+                    // composite; plain movement over the open menu
+                    // must not repaint the whole screen.
+                    // ------------------------------------------------
+
+                    if self.start_menu_open {
+                        let hovered =
+                            self.chrome
+                                .taskbar_layout()
+                                .start_menu_item_at(
+                                    self.mouse_x as i64,
+                                    self.mouse_y as i64,
+                                );
+
+                        if hovered != self.start_menu_hover {
+                            self.start_menu_hover = hovered;
+
+                            self.chrome_redraw = true;
+                        }
+                    }
 
                     changed = true;
                 }
@@ -937,6 +1148,9 @@ impl Compositor {
                         button,
                         crate::input::MouseButton::Left
                     ) {
+                        // A released title bar ends the drag.
+                        self.drag = None;
+
                         if self.left_button_down {
                             self.left_button_down =
                                 false;
@@ -1691,6 +1905,25 @@ impl Compositor {
                 &task_buttons,
                 focused_title,
             );
+
+        // ====================================================
+        // Start menu
+        // ====================================================
+        //
+        // Drawn last so it covers the windows and the taskbar.
+
+        if self.start_menu_open {
+            self.chrome
+                .draw_start_menu(
+                    &mut super::surface::Surface::new(
+                        &mut backbuffer[..],
+                        screen_width,
+                        screen_height,
+                    ),
+                    mouse_x,
+                    mouse_y,
+                );
+        }
 
         // ====================================================
         // 5. Present clean backbuffer

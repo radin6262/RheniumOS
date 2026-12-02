@@ -1,0 +1,559 @@
+// ============================================================
+// RustyOS Notepad
+// ============================================================
+//
+// A Ring 3 text editor. Typing appends to the page, backspace
+// removes the last character and Enter starts a new line. Long
+// lines wrap at the window edge and the page scrolls with the
+// caret.
+//
+// Layout:
+//
+//     +----------------------------------------+
+//     | Notepad                                |
+//     | The quick brown fox                    |
+//     | jumps over the lazy dog                |
+//     |                                        |
+//     | Ln 3, Col 15          120 bytes        |
+//     +----------------------------------------+
+//
+// Everything lives in .bss: the user stack is a single page, so no
+// text buffer may live in a stack frame.
+//
+// ============================================================
+
+#![no_std]
+#![no_main]
+
+use core::cell::UnsafeCell;
+use core::panic::PanicInfo;
+
+use rusty_sdk::{
+    syscalls,
+    ui::{
+        Color,
+        Dimensions,
+        Position,
+        Window,
+    },
+};
+
+// ============================================================
+// Window
+// ============================================================
+
+const WIDTH: usize = 640;
+
+const HEIGHT: usize = 430;
+
+const WINDOW_X: i32 = 320;
+
+const WINDOW_Y: i32 = 170;
+
+// ============================================================
+// Layout
+// ============================================================
+
+const TEXT_X: usize = 10;
+
+const TEXT_Y: usize = 10;
+
+const LINE_HEIGHT: usize = 16;
+
+const CHAR_WIDTH: usize = 8;
+
+const COLUMNS: usize = (WIDTH - TEXT_X * 2) / CHAR_WIDTH;
+
+const STATUS_HEIGHT: usize = 22;
+
+const TEXT_BOTTOM: usize = HEIGHT - STATUS_HEIGHT;
+
+const VISIBLE_ROWS: usize = (TEXT_BOTTOM - TEXT_Y) / LINE_HEIGHT;
+
+// ============================================================
+// Limits
+// ============================================================
+
+const TEXT_CAPACITY: usize = 4096;
+
+// ============================================================
+// Colors
+// ============================================================
+
+const PAGE: Color = Color::rgb(0x1E, 0x1E, 0x26);
+
+const CARET: Color = Color::rgb(0xFF, 0xD0, 0x50);
+
+const STATUS_FACE: Color = Color::rgb(0x3A, 0x3A, 0x46);
+
+const STATUS_LINE: Color = Color::rgb(0x6A, 0x6A, 0x82);
+
+// ============================================================
+// Editor
+// ============================================================
+
+struct Editor {
+    text: [u8; TEXT_CAPACITY],
+
+    length: usize,
+}
+
+impl Editor {
+    const fn new() -> Self {
+        Self {
+            text: [0u8; TEXT_CAPACITY],
+
+            length: 0,
+        }
+    }
+
+    fn push(
+        &mut self,
+        byte: u8,
+    ) -> bool {
+        if self.length >= TEXT_CAPACITY {
+            return false;
+        }
+
+        self.text[self.length] = byte;
+
+        self.length += 1;
+
+        true
+    }
+
+    fn backspace(
+        &mut self,
+    ) -> bool {
+        if self.length == 0 {
+            return false;
+        }
+
+        self.length -= 1;
+
+        self.text[self.length] = 0;
+
+        true
+    }
+}
+
+struct State(
+    UnsafeCell<Editor>,
+);
+
+unsafe impl Sync for State {}
+
+static STATE: State =
+    State(UnsafeCell::new(Editor::new()));
+
+// ============================================================
+// Row layout
+// ============================================================
+//
+// The text is one byte buffer with '\n' between lines. Rows here
+// are display rows: a long line is cut into COLUMNS wide pieces, so
+// rows and lines differ once a line wraps.
+
+/// Copy display row `wanted` into `out` and return its length.
+///
+/// Returns `None` when the text has fewer rows.
+fn layout_row(
+    text: &[u8],
+    length: usize,
+    wanted: usize,
+    out: &mut [u8; COLUMNS],
+) -> Option<usize> {
+    let mut row = 0usize;
+
+    let mut line_start = 0usize;
+
+    loop {
+        let mut line_end = line_start;
+
+        while line_end < length
+            && text[line_end] != b'\n'
+        {
+            line_end += 1;
+        }
+
+        let mut piece_start = line_start;
+
+        loop {
+            let piece_end =
+                piece_start
+                    .saturating_add(COLUMNS)
+                    .min(line_end);
+
+            if row == wanted {
+                let count =
+                    piece_end - piece_start;
+
+                out[..count].copy_from_slice(
+                    &text[piece_start..piece_end],
+                );
+
+                return Some(count);
+            }
+
+            row += 1;
+
+            if piece_end >= line_end {
+                break;
+            }
+
+            piece_start = piece_end;
+        }
+
+        if line_end >= length {
+            return None;
+        }
+
+        line_start = line_end + 1;
+    }
+}
+
+/// Total number of display rows, including the row the caret sits on.
+fn row_count(
+    text: &[u8],
+    length: usize,
+) -> usize {
+    let mut rows = 1usize;
+
+    let mut columns = 0usize;
+
+    for &byte in &text[..length] {
+        if byte == b'\n' {
+            rows += 1;
+
+            columns = 0;
+        } else {
+            columns += 1;
+
+            if columns == COLUMNS {
+                rows += 1;
+
+                columns = 0;
+            }
+        }
+    }
+
+    if columns == 0 && length > 0 {
+        // The caret sits on the empty row after a wrapped line or a
+        // newline, which `rows` already counts.
+    }
+
+    rows
+}
+
+/// Display row and column of the caret, which is always at the end.
+fn caret_position(
+    text: &[u8],
+    length: usize,
+) -> (usize, usize) {
+    let mut row = 0usize;
+
+    let mut column = 0usize;
+
+    for &byte in &text[..length] {
+        if byte == b'\n' {
+            row += 1;
+
+            column = 0;
+        } else {
+            column += 1;
+
+            if column == COLUMNS {
+                row += 1;
+
+                column = 0;
+            }
+        }
+    }
+
+    (row, column)
+}
+
+// ============================================================
+// Drawing
+// ============================================================
+
+fn draw(
+    window: &mut Window,
+    editor: &Editor,
+) {
+    window.fill(PAGE);
+
+    let (caret_row, caret_column) =
+        caret_position(
+            &editor.text,
+            editor.length,
+        );
+
+    let rows =
+        row_count(
+            &editor.text,
+            editor.length,
+        )
+        .max(caret_row + 1);
+
+    let scroll =
+        rows.saturating_sub(VISIBLE_ROWS);
+
+    let mut buffer = [0u8; COLUMNS];
+
+    for visible in 0..VISIBLE_ROWS {
+        let Some(count) =
+            layout_row(
+                &editor.text,
+                editor.length,
+                scroll + visible,
+                &mut buffer,
+            )
+        else {
+            break;
+        };
+
+        let Ok(line) =
+            core::str::from_utf8(&buffer[..count])
+        else {
+            continue;
+        };
+
+        window.draw_string(
+            TEXT_X,
+            TEXT_Y + visible * LINE_HEIGHT,
+            line,
+            1,
+        );
+    }
+
+    // --------------------------------------------------------
+    // Caret
+    // --------------------------------------------------------
+
+    if caret_row >= scroll {
+        window.fill_rect(
+            TEXT_X + caret_column * CHAR_WIDTH,
+            TEXT_Y + (caret_row - scroll) * LINE_HEIGHT,
+            2,
+            LINE_HEIGHT - 3,
+            CARET,
+        );
+    }
+
+    // --------------------------------------------------------
+    // Status bar
+    // --------------------------------------------------------
+
+    window.fill_rect(
+        0,
+        HEIGHT - STATUS_HEIGHT,
+        WIDTH,
+        STATUS_HEIGHT,
+        STATUS_FACE,
+    );
+
+    window.fill_rect(
+        0,
+        HEIGHT - STATUS_HEIGHT,
+        WIDTH,
+        1,
+        STATUS_LINE,
+    );
+
+    let mut status = [0u8; 48];
+
+    let mut length = 0usize;
+
+    push_text(&mut status, &mut length, "Ln ");
+
+    push_number(
+        &mut status,
+        &mut length,
+        caret_row + 1,
+    );
+
+    push_text(&mut status, &mut length, ", Col ");
+
+    push_number(
+        &mut status,
+        &mut length,
+        caret_column + 1,
+    );
+
+    push_text(&mut status, &mut length, "      ");
+
+    push_number(
+        &mut status,
+        &mut length,
+        editor.length,
+    );
+
+    push_text(
+        &mut status,
+        &mut length,
+        if editor.length == 1 {
+            " byte"
+        } else {
+            " bytes"
+        },
+    );
+
+    if let Ok(text) =
+        core::str::from_utf8(&status[..length])
+    {
+        window.draw_string(
+            TEXT_X,
+            HEIGHT - STATUS_HEIGHT + 6,
+            text,
+            1,
+        );
+    }
+}
+
+fn push_text(
+    buffer: &mut [u8; 48],
+    length: &mut usize,
+    text: &str,
+) {
+    for byte in text.as_bytes() {
+        if *length >= buffer.len() {
+            return;
+        }
+
+        buffer[*length] = *byte;
+
+        *length += 1;
+    }
+}
+
+fn push_number(
+    buffer: &mut [u8; 48],
+    length: &mut usize,
+    mut value: usize,
+) {
+    let mut digits = [0u8; 20];
+
+    let mut count = 0usize;
+
+    loop {
+        digits[count] = b'0' + (value % 10) as u8;
+
+        value /= 10;
+
+        count += 1;
+
+        if value == 0 || count == digits.len() {
+            break;
+        }
+    }
+
+    while count > 0 {
+        count -= 1;
+
+        if *length >= buffer.len() {
+            return;
+        }
+
+        buffer[*length] = digits[count];
+
+        *length += 1;
+    }
+}
+
+// ============================================================
+// Entry point
+// ============================================================
+
+#[unsafe(no_mangle)]
+pub extern "C" fn _start() -> ! {
+    let mut window =
+        Window::create(
+            Position::new(
+                WINDOW_X,
+                WINDOW_Y,
+            ),
+            Dimensions::new(
+                WIDTH,
+                HEIGHT,
+            ),
+        );
+
+    if window.id() == 0 {
+        syscalls::stdout(
+            "Failed to create RustyOS notepad window!\n",
+        );
+
+        syscalls::exit(1);
+    }
+
+    window.set_title(
+        "Notepad",
+    );
+
+    let editor =
+        unsafe { &mut *STATE.0.get() };
+
+    draw(
+        &mut window,
+        editor,
+    );
+
+    window.present();
+
+    // --------------------------------------------------------
+    // Input loop
+    // --------------------------------------------------------
+
+    let mut buffer = [0u8; 1];
+
+    loop {
+        let count =
+            syscalls::read(
+                0,
+                &mut buffer,
+            );
+
+        if count == 0 {
+            syscalls::yield_now();
+
+            continue;
+        }
+
+        let changed =
+            match buffer[0] {
+                // Backspace
+                0x08 => editor.backspace(),
+
+                // Enter
+                b'\n' | b'\r' => editor.push(b'\n'),
+
+                // Printable ASCII
+                0x20..=0x7E => editor.push(buffer[0]),
+
+                _ => false,
+            };
+
+        if changed {
+            draw(
+                &mut window,
+                editor,
+            );
+
+            window.present();
+        }
+    }
+}
+
+// ============================================================
+// Panic handler
+// ============================================================
+
+#[panic_handler]
+fn panic(
+    _info: &PanicInfo,
+) -> ! {
+    loop {
+        core::hint::spin_loop();
+    }
+}
