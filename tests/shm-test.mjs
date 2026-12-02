@@ -98,6 +98,21 @@ const WIN98_FLAG = [
 // noticeably brighter than the black window background counts as text.
 const TEXT_BRIGHTNESS = 150;
 
+// Notepad window geometry, matching user/notepad/src/main.rs.
+const NOTEPAD_X = 320;
+const NOTEPAD_Y = 170;
+const NOTEPAD_WIDTH = 640;
+const NOTEPAD_HEIGHT = 430;
+
+// Start menu geometry, matching kernel/src/wm/chrome.rs: the panel sits
+// above the taskbar, left aligned with the Start button, with the
+// vertical system banner down its left side and one row per program.
+const START_MENU_WIDTH = 190;
+const START_MENU_SIDEBAR_WIDTH = 24;
+const START_MENU_PADDING = 5;
+const START_MENU_ITEM_HEIGHT = 34;
+const START_MENU_HEIGHT = START_MENU_PADDING * 2 + START_MENU_ITEM_HEIGHT * 4;
+
 
 // Where the first typed character is drawn by the terminal:
 //
@@ -554,6 +569,36 @@ async function main() {
 
         qmp = await Qmp.connect(QMP_PORT);
 
+        // ----------------------------------------------------
+        // Boot screen: the Rust crab splash is presented before the
+        // desktop and stays up while the window manager, PS/2 and
+        // USB come online.
+        // ----------------------------------------------------
+
+        const crabFrame = await pollFrame(
+            qmp,
+            'boot.ppm',
+            (frame) =>
+                countPixels(
+                    frame,
+                    { x: 0, y: 0, width: frame.width, height: frame.height },
+                    (pixel) => closeTo(pixel, [0xc4, 0x52, 0x1f], 24),
+                ) > 4_000,
+            20_000,
+        );
+
+        check(
+            'boot screen shows the Rust crab',
+            crabFrame.matched,
+            crabFrame.matched
+                ? 'crab pixels are on the boot splash'
+                : 'no crab splash appeared before the desktop',
+        );
+
+        if (crabFrame.matched) {
+            writePng(path.join(OUT_DIR, 'screen-boot.png'), crabFrame.image);
+        }
+
         const windowDrawn = (frame) =>
             sameColor(frame.pixel(WINDOW_X + 10, WINDOW_Y + 10), COLOR_BLACK) &&
             sameColor(frame.pixel(WINDOW_X + 100, WINDOW_Y + 40), COLOR_BLACK);
@@ -840,12 +885,12 @@ async function main() {
             mounted ?? 'no FAT mount in the serial log',
         );
 
-        const listed = kernelLog?.match(/FS: file HELLO\.[Tt][Xx][Tt] size=[^\n]*/)?.[0];
+        const listed = kernelLog?.match(/FS: file HelloWorld\.[Tt][Xx][Tt] size=[^\n]*/)?.[0];
 
         check(
             'files volume exposes the extra files',
             Boolean(listed),
-            listed ?? 'HELLO.TXT missing from the boot log',
+            listed ?? 'HelloWorld.txt missing from the boot log',
         );
 
         const typeCharacter = async (qcode) => {
@@ -935,6 +980,24 @@ async function main() {
             }
         };
 
+        const pressLeft = async () => {
+            await sleep(120);
+
+            await qmp.command('input-send-event', {
+                events: [{ type: 'btn', data: { down: true, button: 'left' } }],
+            });
+
+            await sleep(80);
+        };
+
+        const releaseLeft = async () => {
+            await qmp.command('input-send-event', {
+                events: [{ type: 'btn', data: { down: false, button: 'left' } }],
+            });
+
+            await sleep(80);
+        };
+
         const clickLeft = async () => {
             // Let hover redraws settle: PS/2 packets are dropped while the
             // controller's single-byte buffer is full, so pressing while the
@@ -963,6 +1026,24 @@ async function main() {
         const startButtonCenter = {
             x: 3 + 31,
             y: taskbar.y + 15,
+        };
+
+        const startMenuX = 3;
+        const startMenuY = taskbar.y - START_MENU_HEIGHT - 1;
+
+        const startMenuItemCenter = (index) => ({
+            x: startMenuX + Math.floor(START_MENU_WIDTH / 2),
+            y:
+                startMenuY +
+                START_MENU_PADDING +
+                START_MENU_ITEM_HEIGHT * index +
+                Math.floor(START_MENU_ITEM_HEIGHT / 2),
+        });
+
+        const openStartMenu = async () => {
+            await moveTo(startButtonCenter.x, startButtonCenter.y);
+            await clickLeft();
+            await sleep(300);
         };
 
         // Windows 98 always shows the button glyphs.
@@ -996,9 +1077,16 @@ async function main() {
             writePng(path.join(OUT_DIR, 'screen-controls.png'), controlsFrame.image);
         }
 
-        await clickLeft();
+        // A PS/2 press can be dropped while the controller is busy, so
+        // retry the click before calling the button broken.
+        let minimizedFrame = { matched: false };
 
-        const minimizedFrame = await pollFrame(qmp, 'minimized.ppm', windowHidden, 15_000);
+        for (let attempt = 0; attempt < 3 && !minimizedFrame.matched; attempt += 1) {
+            await moveTo(minimizeButton.x, minimizeButton.y);
+            await clickLeft();
+
+            minimizedFrame = await pollFrame(qmp, 'minimized.ppm', windowHidden, 6_000);
+        }
 
         check(
             'minimize button hides the window',
@@ -1027,10 +1115,14 @@ async function main() {
         );
 
         // Close.
-        await moveTo(closeButton.x, closeButton.y);
-        await clickLeft();
+        let closedFrame = { matched: false };
 
-        const closedFrame = await pollFrame(qmp, 'closed.ppm', windowHidden, 15_000);
+        for (let attempt = 0; attempt < 3 && !closedFrame.matched; attempt += 1) {
+            await moveTo(closeButton.x, closeButton.y);
+            await clickLeft();
+
+            closedFrame = await pollFrame(qmp, 'closed.ppm', windowHidden, 6_000);
+        }
 
         check(
             'close button closes the window',
@@ -1082,21 +1174,74 @@ async function main() {
         );
 
         // ----------------------------------------------------
-        // The idle desktop must still be alive: clicking the
-        // Start button starts a fresh process.
+        // The Start menu must open above the taskbar and list the
+        // applications, and its Terminal entry starts a fresh
+        // process on the idle desktop.
         // ----------------------------------------------------
 
-        await moveTo(startButtonCenter.x, startButtonCenter.y);
+        await openStartMenu();
+
+        const menuFrame = await pollFrame(
+            qmp,
+            'start-menu.ppm',
+            (frame) =>
+                countPixels(
+                    frame,
+                    {
+                        x: startMenuX + 2,
+                        y: startMenuY + 40,
+                        width: START_MENU_SIDEBAR_WIDTH,
+                        height: START_MENU_HEIGHT - 44,
+                    },
+                    (pixel) => pixel[2] > 150 && pixel[0] < 40 && pixel[1] < 160,
+                ) > 800,
+            15_000,
+        );
+
+        check(
+            'Start button opens a Start menu above the taskbar',
+            menuFrame.matched,
+            menuFrame.matched
+                ? 'the menu panel and its blue banner are on screen'
+                : 'no Start menu panel appeared after clicking Start',
+        );
+
+        const menuLabels = menuFrame.matched
+            ? countPixels(
+                  menuFrame.image,
+                  {
+                      x: startMenuX + START_MENU_SIDEBAR_WIDTH + 6,
+                      y: startMenuY + START_MENU_PADDING,
+                      width: START_MENU_WIDTH - START_MENU_SIDEBAR_WIDTH - 12,
+                      height: START_MENU_ITEM_HEIGHT * 2,
+                  },
+                  (pixel) => brightness(pixel) < 55,
+              )
+            : 0;
+
+        check(
+            'Start menu lists the applications',
+            menuFrame.matched && menuLabels > 60,
+            `${menuLabels} label pixels in the menu entries`,
+        );
+
+        if (menuFrame.matched) {
+            writePng(path.join(OUT_DIR, 'screen-start-menu.png'), menuFrame.image);
+        }
+
+        await moveTo(startMenuItemCenter(0).x, startMenuItemCenter(0).y);
+        await sleep(200);
         await clickLeft();
 
         const relaunchedFrame = await pollFrame(qmp, 'relaunched.ppm', windowDrawn, 25_000);
 
         check(
-            'idle desktop relaunches Terminal from the Start button',
-            relaunchedFrame.matched && readSerial().includes('DESKTOP: launching terminal'),
+            'Start menu Terminal entry launches Terminal from the idle desktop',
+            relaunchedFrame.matched &&
+                /(DESKTOP: launching terminal|LAUNCH: starting Terminal)/.test(readSerial()),
             relaunchedFrame.matched
                 ? 'a new Terminal window is visible after the quit'
-                : 'no window appeared after clicking Start',
+                : 'no window appeared after clicking the menu entry',
         );
 
         if (relaunchedFrame.matched) {
@@ -1133,27 +1278,15 @@ async function main() {
         );
 
         // ----------------------------------------------------
-        // File Explorer: the Files button starts the second
-        // userspace application, which lists the boot volume.
+        // Two applications at once: the Start menu opens the File
+        // Explorer while the Terminal keeps running.
         // ----------------------------------------------------
-
-        // The relaunched Terminal owns the only window, so close it
-        // before asking the idle desktop for another application.
-        await moveTo(closeButton.x, closeButton.y);
-        await clickLeft();
-
-        await pollFrame(qmp, 'closed-again.ppm', windowHidden, 15_000);
-
-        const explorerButtonCenter = {
-            // Chrome layout: screen width - tray (76) - gap (6) - half
-            // of the 58 pixel Files button.
-            x: before.width - 76 - 6 - 29,
-            y: taskbar.y + 15,
-        };
 
         const isExplorerBackground = (pixel) => closeTo(pixel, [0x1e, 0x1e, 0x26], 6);
 
-        await moveTo(explorerButtonCenter.x, explorerButtonCenter.y);
+        await openStartMenu();
+        await moveTo(startMenuItemCenter(1).x, startMenuItemCenter(1).y);
+        await sleep(200);
         await clickLeft();
 
         const explorerFrame = await pollFrame(
@@ -1164,11 +1297,73 @@ async function main() {
         );
 
         check(
-            'Files button opens the File Explorer',
-            explorerFrame.matched && readSerial().includes('DESKTOP: launching explorer'),
+            'Start menu opens the File Explorer while Terminal runs',
+            explorerFrame.matched && readSerial().includes('LAUNCH: starting Explorer'),
             explorerFrame.matched
-                ? 'the File Explorer window is on screen'
-                : 'no File Explorer window appeared after clicking Files',
+                ? 'the File Explorer window is on screen with Terminal still open'
+                : 'no File Explorer window appeared while Terminal was running',
+        );
+
+        const explorerSerial = readSerial().split('LAUNCH: starting Explorer').at(-1) ?? '';
+
+        const explorerMappedWindow = /SHARED MEM: window 0x[0-9a-f]+/.test(explorerSerial);
+
+        check(
+            'the new application maps its own window while the first stays open',
+            explorerFrame.matched && explorerMappedWindow,
+            explorerMappedWindow
+                ? 'a second process created a window of its own'
+                : 'no window mapping from the second process',
+        );
+
+        // Minimizing the File Explorer must reveal the Terminal window
+        // underneath: both processes own a live window at the same time.
+        await moveTo(minimizeButton.x, minimizeButton.y);
+        await clickLeft();
+
+        const behindFrame = await pollFrame(
+            qmp,
+            'two-apps-back.ppm',
+            (frame) =>
+                countPixels(frame, WINDOW_INSIDE, (pixel) => sameColor(pixel, COLOR_BLACK)) > 100_000,
+            15_000,
+        );
+
+        check(
+            'minimizing the File Explorer reveals the running Terminal',
+            behindFrame.matched,
+            behindFrame.matched
+                ? 'both applications hold a window at the same time'
+                : 'the Terminal window did not reappear behind the File Explorer',
+        );
+
+        if (behindFrame.matched) {
+            writePng(path.join(OUT_DIR, 'screen-two-apps.png'), behindFrame.image);
+        }
+
+        // Restore it from its own task button: with two windows the
+        // buttons are 150 pixels wide, Terminal first, Explorer second.
+        const explorerTaskButtonCenter = {
+            x: 3 + 62 + 4 + 150 + 3 + 75,
+            y: taskbar.y + 15,
+        };
+
+        await moveTo(explorerTaskButtonCenter.x, explorerTaskButtonCenter.y);
+        await clickLeft();
+
+        const explorerBackFrame = await pollFrame(
+            qmp,
+            'two-apps-front.ppm',
+            (frame) => countPixels(frame, WINDOW_INSIDE, isExplorerBackground) > 100_000,
+            15_000,
+        );
+
+        check(
+            'the taskbar restores the File Explorer above the Terminal',
+            explorerBackFrame.matched,
+            explorerBackFrame.matched
+                ? 'two task buttons drive two live windows'
+                : 'clicking the second task button did not raise the File Explorer',
         );
 
         const explorerLog = readSerial();
@@ -1186,10 +1381,14 @@ async function main() {
 
         // Open the first row (DOCS/ sorts before the files), then come back
         // with Up: the preview click below then also proves navigation.
-        await moveTo(WINDOW_X + 120, WINDOW_Y + 106 + 10);
-        await clickLeft();
+        let directoryLog = null;
 
-        const directoryLog = await waitForSerial('SYS_FS_LIST_DIR: DOCS/', 15_000);
+        for (let attempt = 0; attempt < 3 && directoryLog === null; attempt += 1) {
+            await moveTo(WINDOW_X + 120, WINDOW_Y + 106 + 10);
+            await clickLeft();
+
+            directoryLog = await waitForSerial('SYS_FS_LIST_DIR: DOCS/', 4_000);
+        }
 
         check(
             'clicking a directory lists its contents',
@@ -1203,11 +1402,16 @@ async function main() {
 
         await sleep(300);
 
-        // Click the second row (HELLO.TXT) to preview it.
-        await moveTo(WINDOW_X + 120, WINDOW_Y + 106 + 22 + 10);
-        await clickLeft();
+        // Click the HelloWorld.txt row to preview it. DOCS/ is row one,
+        // Beta.txt row two, HelloWorld.txt row three.
+        let previewLog = null;
 
-        const previewLog = await waitForSerial('SYS_FS_READ: HELLO.TXT', 15_000);
+        for (let attempt = 0; attempt < 3 && previewLog === null; attempt += 1) {
+            await moveTo(WINDOW_X + 120, WINDOW_Y + 106 + 22 * 2 + 10);
+            await clickLeft();
+
+            previewLog = await waitForSerial('SYS_FS_READ: HelloWorld.txt', 4_000);
+        }
 
         check(
             'clicking a file previews it',
@@ -1269,6 +1473,179 @@ async function main() {
                 ? 'File Explorer removed from the desktop'
                 : 'File Explorer is still visible after the close click',
         );
+
+        // ----------------------------------------------------
+        // Notepad: a third application, opened from the Start
+        // menu while the Terminal keeps running.
+        // ----------------------------------------------------
+
+        const notepadStatus = (offsetX, offsetY) => ({
+            x: NOTEPAD_X + offsetX,
+            y: NOTEPAD_Y + offsetY + NOTEPAD_HEIGHT - 22,
+            width: NOTEPAD_WIDTH,
+            height: 22,
+        });
+
+        const isStatusFace = (pixel) => closeTo(pixel, [0x3a, 0x3a, 0x46], 8);
+
+        await openStartMenu();
+        await moveTo(startMenuItemCenter(2).x, startMenuItemCenter(2).y);
+        await sleep(200);
+        await clickLeft();
+
+        const notepadFrame = await pollFrame(
+            qmp,
+            'notepad.ppm',
+            (frame) => countPixels(frame, notepadStatus(0, 0), isStatusFace) > 5_000,
+            25_000,
+        );
+
+        check(
+            'Start menu opens Notepad while the Terminal runs',
+            notepadFrame.matched && readSerial().includes('LAUNCH: starting Notepad'),
+            notepadFrame.matched
+                ? 'the Notepad window is on screen'
+                : 'no Notepad window appeared after clicking the menu entry',
+        );
+
+        if (notepadFrame.matched) {
+            writePng(path.join(OUT_DIR, 'screen-notepad.png'), notepadFrame.image);
+        }
+
+        const notepadPage = {
+            x: NOTEPAD_X + 10,
+            y: NOTEPAD_Y + 10,
+            width: NOTEPAD_WIDTH - 20,
+            height: 120,
+        };
+
+        // A keystroke can be dropped as well, so type until the page changes.
+        let notepadTyped = { matched: false };
+
+        for (let attempt = 0; attempt < 3 && !notepadTyped.matched; attempt += 1) {
+            await typeCharacter('n');
+
+            notepadTyped = await pollFrame(
+                qmp,
+                'notepad-typed.ppm',
+                (frame) => countChanged(notepadFrame.image, frame, notepadPage) > 20,
+                5_000,
+            );
+        }
+
+        check(
+            'typing draws into the Notepad page',
+            notepadTyped.matched,
+            notepadTyped.matched
+                ? 'the typed character reached the page'
+                : 'no text appeared after typing',
+        );
+
+        // ----------------------------------------------------
+        // Dragging: a title bar press moves the window.
+        // ----------------------------------------------------
+
+        await moveTo(NOTEPAD_X + 200, NOTEPAD_Y - 12);
+        await pressLeft();
+        await moveTo(NOTEPAD_X + 260, NOTEPAD_Y - 62);
+        await releaseLeft();
+
+        const draggedFrame = await pollFrame(
+            qmp,
+            'notepad-dragged.ppm',
+            (frame) =>
+                countPixels(frame, notepadStatus(60, -50), isStatusFace) > 5_000 &&
+                countPixels(frame, notepadStatus(0, 0), isStatusFace) < 1_000,
+            15_000,
+        );
+
+        check(
+            'dragging the title bar moves the window',
+            draggedFrame.matched,
+            draggedFrame.matched
+                ? 'the window followed the pointer'
+                : 'the window did not move with the title bar drag',
+        );
+
+        if (draggedFrame.matched) {
+            writePng(path.join(OUT_DIR, 'screen-notepad-dragged.png'), draggedFrame.image);
+        }
+
+        // ----------------------------------------------------
+        // Tetris: the fourth Start menu entry.
+        // ----------------------------------------------------
+
+        const TETRIS_X = 440;
+        const TETRIS_Y = 140;
+
+        const TETRIS_BOARD = {
+            x: TETRIS_X + 12,
+            y: TETRIS_Y + 12,
+            width: 220,
+            height: 440,
+        };
+
+        const TETRIS_PIECES = [
+            [0x28, 0xc8, 0xe0],
+            [0xf0, 0xc0, 0x28],
+            [0xa8, 0x54, 0xd8],
+            [0x48, 0xc8, 0x58],
+            [0xe0, 0x48, 0x48],
+            [0x38, 0x64, 0xe0],
+            [0xf0, 0x8c, 0x28],
+        ];
+
+        const isBoardFace = (pixel) => closeTo(pixel, [0x1a, 0x1a, 0x26], 6);
+
+        const isPiece = (pixel) => TETRIS_PIECES.some((color) => closeTo(pixel, color, 20));
+
+        await openStartMenu();
+        await moveTo(startMenuItemCenter(3).x, startMenuItemCenter(3).y);
+        await sleep(200);
+        await clickLeft();
+
+        const tetrisFrame = await pollFrame(
+            qmp,
+            'tetris.ppm',
+            (frame) =>
+                countPixels(frame, TETRIS_BOARD, isBoardFace) > 20_000 &&
+                countPixels(frame, TETRIS_BOARD, isPiece) > 300,
+            25_000,
+        );
+
+        check(
+            'Start menu opens Tetris with a piece on the board',
+            tetrisFrame.matched && readSerial().includes('LAUNCH: starting Tetris'),
+            tetrisFrame.matched
+                ? 'the board and a falling piece are drawn'
+                : 'no Tetris board appeared after clicking the menu entry',
+        );
+
+        if (tetrisFrame.matched) {
+            writePng(path.join(OUT_DIR, 'screen-tetris.png'), tetrisFrame.image);
+        }
+
+        // The piece must move left on 'a' (arrows and A/D both work).
+        await typeCharacter('a');
+
+        const movedFrame = await pollFrame(
+            qmp,
+            'tetris-moved.ppm',
+            (frame) => countChanged(tetrisFrame.image, frame, TETRIS_BOARD) > 200,
+            3_000,
+        );
+
+        check(
+            'keystroke moves the Tetris piece',
+            movedFrame.matched,
+            movedFrame.matched
+                ? 'the board repainted after pressing A'
+                : 'the board did not change after pressing A',
+        );
+
+        if (movedFrame.matched) {
+            writePng(path.join(OUT_DIR, 'screen-tetris-moved.png'), movedFrame.image);
+        }
     } finally {
         if (qmp) {
             qmp.close();
@@ -1315,9 +1692,18 @@ async function main() {
             'closed.ppm',
             'relaunched.ppm',
             'closed-again.ppm',
+            'start-menu.ppm',
             'explorer.ppm',
+            'two-apps-back.ppm',
+            'two-apps-front.ppm',
             'explorer-preview.ppm',
             'explorer-closed.ppm',
+            'notepad.ppm',
+            'notepad-typed.ppm',
+            'notepad-dragged.ppm',
+            'boot.ppm',
+            'tetris.ppm',
+            'tetris-moved.ppm',
         ]) {
             fs.rmSync(path.join(OUT_DIR, frame), { force: true });
         }
@@ -1328,11 +1714,11 @@ async function main() {
     console.log(`serial log: ${SERIAL_LOG}`);
     console.log(
         `screenshots: ${path.join(OUT_DIR, 'screen.png')}, ` +
-            `${path.join(OUT_DIR, 'screen-controls.png')}, ` +
-            `${path.join(OUT_DIR, 'screen-closed.png')}, ` +
-            `${path.join(OUT_DIR, 'screen-relaunched.png')}, ` +
+            `${path.join(OUT_DIR, 'screen-menu.png')}, ` +
+            `${path.join(OUT_DIR, 'screen-two-apps.png')}, ` +
             `${path.join(OUT_DIR, 'screen-explorer.png')}, ` +
-            `${path.join(OUT_DIR, 'screen-explorer-preview.png')}`,
+            `${path.join(OUT_DIR, 'screen-notepad.png')}, ` +
+            `${path.join(OUT_DIR, 'screen-notepad-dragged.png')}`,
     );
 }
 

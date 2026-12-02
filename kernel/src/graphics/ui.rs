@@ -1,304 +1,454 @@
+// ============================================================
+// Boot screen
+// ============================================================
+//
+// The first frame the kernel presents: a dark backdrop with the
+// Rust crab, the system name and a startup line. It stays on
+// screen while the window manager, PS/2 and USB come up, then the
+// desktop paints over it.
+//
+// The crab is built from filled circles and stamped dot lines, so
+// it needs no image data and stays crisp at any resolution:
+//
+//     shell     three overlapping circles make a wide dome
+//     claws     a circle with a bite taken out of it
+//     legs      tapered dot lines under the shell
+//     eyes      white circles with a pupil and a glint
+//
+// Everything is drawn into the working frame, which is copied into
+// the base image so the static-background paths see it too.
+//
+// ============================================================
+
 use super::{
     buffer,
     draw,
     Color,
 };
 
+// ============================================================
+// Palette
+// ============================================================
+
+const BACKGROUND: Color = Color {
+    r: 0x12,
+    g: 0x14,
+    b: 0x1B,
+    a: 255,
+};
+
+const SHELL: Color = Color {
+    r: 0xC4,
+    g: 0x52,
+    b: 0x1F,
+    a: 255,
+};
+
+const SHELL_DARK: Color = Color {
+    r: 0x8F,
+    g: 0x36,
+    b: 0x15,
+    a: 255,
+};
+
+const SHELL_LIGHT: Color = Color {
+    r: 0xE0,
+    g: 0x7A,
+    b: 0x3C,
+    a: 255,
+};
+
+const EYE: Color = Color {
+    r: 0xF7,
+    g: 0xF0,
+    b: 0xE8,
+    a: 255,
+};
+
+const PUPIL: Color = Color {
+    r: 0x14,
+    g: 0x16,
+    b: 0x1C,
+    a: 255,
+};
+
+const TITLE: Color = Color {
+    r: 0xF2,
+    g: 0xF4,
+    b: 0xF8,
+    a: 255,
+};
+
+const MUTED: Color = Color {
+    r: 0x8A,
+    g: 0x92,
+    b: 0xA6,
+    a: 255,
+};
+
+// ============================================================
+// Boot screen
+// ============================================================
+
 pub fn build_base() {
-    draw_background();
-    draw_panel();
-}
-
-// ============================================================
-// Background
-// ============================================================
-
-fn draw_background() {
-    let width =
-        buffer::width();
-
-    let height =
-        buffer::height();
-
-    unsafe {
-        let base =
-            buffer::base_mut();
-
-        let bpp =
-            buffer::bytes_per_pixel();
-
-        let stride =
-            buffer::stride();
-
-        let format =
-            buffer::pixel_format();
-
-        for y in 0..height {
-            let t =
-                if height > 1 {
-                    ((y * 255)
-                        / (height - 1))
-                        as u8
-                } else {
-                    0
-                };
-
-            let r =
-                7u8.saturating_add(
-                    t / 14,
-                );
-
-            let g =
-                9u8.saturating_add(
-                    t / 12,
-                );
-
-            let b =
-                18u8.saturating_add(
-                    t / 4,
-                );
-
-            let row =
-                y * stride * bpp;
-
-            for x in 0..width {
-                let offset =
-                    row + x * bpp;
-
-                if offset + bpp >
-                    base.len()
-                {
-                    continue;
-                }
-
-                match format {
-                    bootloader_api::info::PixelFormat::Rgb => {
-                        base[offset] = r;
-                        base[offset + 1] = g;
-                        base[offset + 2] = b;
-                    }
-
-                    bootloader_api::info::PixelFormat::Bgr => {
-                        base[offset] = b;
-                        base[offset + 1] = g;
-                        base[offset + 2] = r;
-                    }
-
-                    bootloader_api::info::PixelFormat::U8 => {
-                        base[offset] = r;
-                    }
-
-                    _ => {}
-                }
-            }
-        }
-    }
-
-    //
-    // Scanlines.
-    //
-    //
-    // These are only generated ONCE.
-    //
-
-    unsafe {
-        draw_base_rect(
-            0,
-            0,
-            0,
-            0,
-        );
-
-        let base =
-            buffer::base_mut();
-
-        let bpp =
-            buffer::bytes_per_pixel();
-
-        let stride =
-            buffer::stride();
-
-        let format =
-            buffer::pixel_format();
-
-        let color =
-            Color {
-                r: 20,
-                g: 25,
-                b: 40,
-                a: 255,
-            };
-
-        for y in
-            (0..height).step_by(4)
-        {
-            for x in 0..width {
-                let offset =
-                    y * stride * bpp
-                        + x * bpp;
-
-                if offset + bpp >
-                    base.len()
-                {
-                    continue;
-                }
-
-                match format {
-                    bootloader_api::info::PixelFormat::Rgb => {
-                        base[offset] = color.r;
-                        base[offset + 1] = color.g;
-                        base[offset + 2] = color.b;
-                    }
-
-                    bootloader_api::info::PixelFormat::Bgr => {
-                        base[offset] = color.b;
-                        base[offset + 1] = color.g;
-                        base[offset + 2] = color.r;
-                    }
-
-                    bootloader_api::info::PixelFormat::U8 => {
-                        base[offset] = color.r;
-                    }
-
-                    _ => {}
-                }
-            }
-        }
-    }
-}
-
-// ============================================================
-// Panel
-// ============================================================
-
-fn draw_panel() {
-    //
-    // Temporarily render into the working frame.
-    //
-    //
-    // Then copy the resulting frame into the base.
-    //
-
     buffer::begin_frame();
 
-    let width =
-        buffer::width();
+    let width = buffer::width();
 
-    let height =
-        buffer::height();
-
-    let panel_width =
-        if width > 100 {
-            (width * 3) / 4
-        } else {
-            width.saturating_sub(10)
-        };
-
-    let panel_height =
-        if height > 100 {
-            (height * 3) / 4
-        } else {
-            height.saturating_sub(10)
-        };
-
-    let panel_x =
-        width
-            .saturating_sub(
-                panel_width,
-            )
-            / 2;
-
-    let panel_y =
-        height
-            .saturating_sub(
-                panel_height,
-            )
-            / 2;
+    let height = buffer::height();
 
     draw::draw_rect(
-        panel_x + 4,
-        panel_y + 4,
-        panel_width,
-        panel_height,
-        Color::SHADOW,
+        0,
+        0,
+        width,
+        height,
+        BACKGROUND,
     );
 
-    draw::draw_rect(
-        panel_x,
-        panel_y,
-        panel_width,
-        panel_height,
-        Color::PANEL,
+    // The crab sits a little above the middle, leaving room for the
+    // wordmark underneath.
+    let center_x =
+        width as i64 / 2;
+
+    let center_y =
+        height as i64 / 2
+            - height as i64 / 12;
+
+    draw_crab(
+        center_x,
+        center_y,
     );
 
-    draw::draw_rect(
-        panel_x,
-        panel_y,
-        panel_width,
-        2,
-        Color::PANEL_LIGHT,
+    draw_wordmark(
+        width,
+        center_y,
     );
 
-    draw::draw_border(
-        panel_x,
-        panel_y,
-        panel_width,
-        panel_height,
-        Color::BORDER,
+    copy_frame_into_base();
+}
+
+fn draw_wordmark(
+    width: usize,
+    center_y: i64,
+) {
+    let title =
+        "RustyOS";
+
+    let title_scale =
+        3usize;
+
+    let title_width =
+        draw::text_width(
+            title,
+            title_scale,
+        );
+
+    draw::draw_string(
+        width.saturating_sub(title_width) / 2,
+        (center_y + 168).max(0) as usize,
+        title,
+        TITLE,
+        title_scale,
     );
 
-    let accent_width =
-        panel_width.min(180);
+    let subtitle =
+        "starting up...";
 
-    draw::draw_rect(
-        panel_x,
-        panel_y,
-        accent_width,
-        3,
-        Color::CYAN,
+    let subtitle_width =
+        draw::text_width(
+            subtitle,
+            1,
+        );
+
+    draw::draw_string(
+        width.saturating_sub(subtitle_width) / 2,
+        (center_y + 228).max(0) as usize,
+        subtitle,
+        MUTED,
+        1,
+    );
+}
+
+// ============================================================
+// Crab
+// ============================================================
+
+fn draw_crab(
+    cx: i64,
+    cy: i64,
+) {
+    // --------------------------------------------------------
+    // Legs: three per side, angled away from the shell.
+    // --------------------------------------------------------
+
+    for leg in 0..3 {
+        let spread =
+            leg * 16;
+
+        dot_line(
+            cx - 58,
+            cy + 52,
+            cx - 108,
+            cy + 82 + spread,
+            12,
+            8,
+            SHELL_DARK,
+        );
+
+        dot_line(
+            cx + 58,
+            cy + 52,
+            cx + 108,
+            cy + 82 + spread,
+            12,
+            8,
+            SHELL_DARK,
+        );
+    }
+
+    // --------------------------------------------------------
+    // Claws and arms.
+    // --------------------------------------------------------
+
+    for side in [-1i64, 1] {
+        // Arm out of the shell.
+        dot_line(
+            cx + side * 70,
+            cy + 2,
+            cx + side * 112,
+            cy - 20,
+            16,
+            14,
+            SHELL,
+        );
+
+        // Claw body, then a bite out of it so the pincer opens up
+        // and away from the shell. The bite uses the flat backdrop
+        // colour, which is why the boot background is a solid fill.
+        fill_circle(
+            cx + side * 128,
+            cy - 52,
+            42,
+            SHELL,
+        );
+
+        fill_circle(
+            cx + side * 142,
+            cy - 78,
+            26,
+            BACKGROUND,
+        );
+    }
+
+    // --------------------------------------------------------
+    // Shell: a wide dome made of three overlapping circles.
+    // --------------------------------------------------------
+
+    fill_circle(
+        cx,
+        cy + 10,
+        74,
+        SHELL,
     );
 
-    draw::draw_rect(
-        panel_x + accent_width,
-        panel_y,
-        panel_width
-            .saturating_sub(
-                accent_width,
-            ),
-        3,
-        Color::PURPLE,
+    fill_circle(
+        cx - 54,
+        cy + 24,
+        54,
+        SHELL,
     );
 
-    let led_y =
-        panel_y + 14;
-
-    draw::draw_rect(
-        panel_x + 12,
-        led_y,
-        4,
-        4,
-        Color::GREEN,
+    fill_circle(
+        cx + 54,
+        cy + 24,
+        54,
+        SHELL,
     );
 
-    draw::draw_rect(
-        panel_x + 20,
-        led_y,
-        4,
-        4,
-        Color::CYAN,
-    );
+    // --------------------------------------------------------
+    // Eyes: white, with a pupil, a glint and a lit brow.
+    // --------------------------------------------------------
 
-    draw::draw_rect(
-        panel_x + 28,
-        led_y,
-        4,
-        4,
-        Color::PURPLE,
-    );
+    for side in [-1i64, 1] {
+        fill_circle(
+            cx + side * 32,
+            cy - 24,
+            24,
+            EYE,
+        );
 
-    //
-    // Copy complete panel frame into base.
-    //
+        fill_circle(
+            cx + side * 32,
+            cy - 21,
+            11,
+            PUPIL,
+        );
+
+        fill_circle(
+            cx + side * 32 + 4,
+            cy - 25,
+            4,
+            EYE,
+        );
+    }
+
+    // --------------------------------------------------------
+    // Antennae with little tips.
+    // --------------------------------------------------------
+
+    for side in [-1i64, 1] {
+        dot_line(
+            cx + side * 40,
+            cy - 40,
+            cx + side * 58,
+            cy - 82,
+            5,
+            4,
+            SHELL_DARK,
+        );
+
+        fill_circle(
+            cx + side * 58,
+            cy - 84,
+            7,
+            SHELL_LIGHT,
+        );
+    }
+}
+
+// ============================================================
+// Drawing primitives
+// ============================================================
+
+/// Fill a circle with horizontal spans.
+///
+/// No antialiasing: at logo size the steps read as deliberate pixel
+/// edges, and the kernel path never needs floating point here.
+fn fill_circle(
+    cx: i64,
+    cy: i64,
+    radius: i64,
+    color: Color,
+) {
+    if radius <= 0 {
+        return;
+    }
+
+    let screen_width =
+        buffer::width() as i64;
+
+    let screen_height =
+        buffer::height() as i64;
+
+    for dy in -radius..=radius {
+        let inner =
+            radius * radius - dy * dy;
+
+        if inner <= 0 {
+            continue;
+        }
+
+        let half =
+            isqrt(inner as u64) as i64;
+
+        let y =
+            cy + dy;
+
+        if y < 0 || y >= screen_height {
+            continue;
+        }
+
+        let left =
+            (cx - half).max(0);
+
+        let right =
+            (cx + half + 1).min(screen_width);
+
+        if right <= left {
+            continue;
+        }
+
+        draw::draw_rect(
+            left as usize,
+            y as usize,
+            (right - left) as usize,
+            1,
+            color,
+        );
+    }
+}
+
+/// Stamp circles of a tapering radius along a segment, which makes a
+/// thick line without any distance math per pixel.
+fn dot_line(
+    start_x: i64,
+    start_y: i64,
+    end_x: i64,
+    end_y: i64,
+    start_radius: i64,
+    end_radius: i64,
+    color: Color,
+) {
+    let dx =
+        end_x - start_x;
+
+    let dy =
+        end_y - start_y;
+
+    let distance =
+        isqrt((dx * dx + dy * dy).max(0) as u64) as i64;
+
+    let steps =
+        (distance / 3).max(2);
+
+    for step in 0..=steps {
+        let x =
+            start_x + dx * step / steps;
+
+        let y =
+            start_y + dy * step / steps;
+
+        let radius =
+            start_radius
+                + (end_radius - start_radius) * step / steps;
+
+        fill_circle(
+            x,
+            y,
+            radius,
+            color,
+        );
+    }
+}
+
+/// Integer square root by Newton iteration.
+fn isqrt(
+    value: u64,
+) -> u64 {
+    if value < 2 {
+        return value;
+    }
+
+    let mut x =
+        value;
+
+    let mut y =
+        (x + 1) / 2;
+
+    while y < x {
+        x = y;
+
+        y = (x + value / x) / 2;
+    }
+
+    x
+}
+
+// ============================================================
+// Base image
+// ============================================================
+
+fn copy_frame_into_base() {
     unsafe {
         let frame =
             core::slice::from_raw_parts(
@@ -309,24 +459,12 @@ fn draw_panel() {
         let base =
             buffer::base_mut();
 
-        base.copy_from_slice(frame);
+        let length =
+            base.len().min(frame.len());
+
+        base[..length]
+            .copy_from_slice(
+                &frame[..length],
+            );
     }
-}
-
-// ============================================================
-// Tiny helper
-// ============================================================
-
-unsafe fn draw_base_rect(
-    _x: usize,
-    _y: usize,
-    _width: usize,
-    _height: usize,
-) {
-    //
-    // Intentionally empty.
-    //
-    // Keeps base rendering isolated from the public
-    // framebuffer drawing API.
-    //
 }

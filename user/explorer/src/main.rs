@@ -33,6 +33,7 @@
 
 use core::cell::UnsafeCell;
 use core::panic::PanicInfo;
+use core::sync::atomic::{AtomicI32, Ordering};
 
 use rusty_sdk::{
     syscalls,
@@ -189,6 +190,62 @@ struct Rect {
     height: usize,
 }
 
+/// Screen origin of this window.
+///
+/// The window can be moved by dragging its title bar, so click hit
+/// testing asks the compositor for the current origin instead of
+/// assuming the position it was created at.
+static ORIGIN_X: AtomicI32 =
+    AtomicI32::new(WINDOW_X);
+
+static ORIGIN_Y: AtomicI32 =
+    AtomicI32::new(WINDOW_Y);
+
+mod window_geometry {
+    use core::arch::asm;
+
+    const SYS_WINDOW_ORIGIN: u64 = 203;
+
+    /// Screen position of `window`, packed by the kernel as
+    /// `(y << 32) | x`.
+    pub fn origin(
+        window: u64,
+    ) -> (i32, i32) {
+        let result: u64;
+
+        unsafe {
+            asm!(
+                "int 0x80",
+                in("rax") SYS_WINDOW_ORIGIN,
+                in("rdi") window,
+                lateout("rax") result,
+                options(nostack),
+            );
+        }
+
+        if result == u64::MAX {
+            return (0, 0);
+        }
+
+        let x = (result & 0xFFFF_FFFF) as u32 as i32;
+
+        let y = (result >> 32) as u32 as i32;
+
+        (x, y)
+    }
+}
+
+fn refresh_origin(
+    window: &Window,
+) {
+    let (x, y) =
+        window_geometry::origin(window.id());
+
+    ORIGIN_X.store(x, Ordering::Relaxed);
+
+    ORIGIN_Y.store(y, Ordering::Relaxed);
+}
+
 impl Rect {
     const fn new(
         x: usize,
@@ -212,8 +269,8 @@ impl Rect {
         &self,
     ) -> bool {
         syscalls::sys_click_rect((
-            WINDOW_X as usize + self.x,
-            WINDOW_Y as usize + self.y,
+            ORIGIN_X.load(Ordering::Relaxed) as usize + self.x,
+            ORIGIN_Y.load(Ordering::Relaxed) as usize + self.y,
             self.width,
             self.height,
         ))
@@ -1391,6 +1448,10 @@ pub extern "C" fn _start() -> ! {
     );
 
     loop {
+        refresh_origin(
+            &window,
+        );
+
         if explorer.handle_clicks() {
             explorer.draw(
                 &mut window,

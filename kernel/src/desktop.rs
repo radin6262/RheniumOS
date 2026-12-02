@@ -28,6 +28,12 @@ pub static TERMINAL_ELF: &[u8] =
 pub static EXPLORER_ELF: &[u8] =
     include_bytes!("../../user/explorer/Explorer");
 
+pub static NOTEPAD_ELF: &[u8] =
+    include_bytes!("../../user/notepad/Notepad");
+
+pub static TETRIS_ELF: &[u8] =
+    include_bytes!("../../user/tetris/Tetris");
+
 #[unsafe(no_mangle)]
 pub extern "C" fn rusty_desktop_idle() -> ! {
     crate::serial::write_str("DESKTOP: idle\n");
@@ -86,6 +92,14 @@ pub extern "C" fn rusty_desktop_idle() -> ! {
 
                     crate::wm::compositor::LaunchRequest::Explorer => {
                         ("DESKTOP: launching explorer\n", EXPLORER_ELF)
+                    }
+
+                    crate::wm::compositor::LaunchRequest::Notepad => {
+                        ("DESKTOP: launching notepad\n", NOTEPAD_ELF)
+                    }
+
+                    crate::wm::compositor::LaunchRequest::Tetris => {
+                        ("DESKTOP: launching tetris\n", TETRIS_ELF)
                     }
                 };
 

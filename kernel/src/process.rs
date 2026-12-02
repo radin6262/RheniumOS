@@ -699,6 +699,32 @@ pub fn create_elf_process(
 // Current process
 // ============================================================
 
+/// Whether a process other than the current one is ready to run.
+///
+/// Syscall scheduling points use this so a single running
+/// application does not pay for a context switch it cannot use.
+pub fn another_ready() -> bool {
+    let guard =
+        PROCESS_MANAGER.lock();
+
+    let manager =
+        &*guard;
+
+    manager.processes.iter().any(|slot| {
+        if !slot.occupied {
+            return false;
+        }
+
+        let process =
+            unsafe {
+                slot.process_ref()
+            };
+
+        process.state == ProcessState::Ready
+            && Some(process.pid) != manager.current
+    })
+}
+
 pub fn current_pid()
     -> Option<u64>
 {
