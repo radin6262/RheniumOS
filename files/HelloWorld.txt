@@ -5,4 +5,4 @@ Hello World
 This file lives on a FAT16 filesystem built from the files/ directory at
 build time and mounted from the bootloader ramdisk at boot.
 
-Powered by Rusty MakeUSB
+Powered by Rhenium MakeUSB

@@ -1,5 +1,5 @@
 // ============================================================
-// RustyOS Tetris
+// RheniumOS Tetris
 // ============================================================
 //
 // A Ring 3 falling-block game on a 10x20 board.
@@ -28,7 +28,7 @@ use core::arch::asm;
 use core::cell::UnsafeCell;
 use core::panic::PanicInfo;
 
-use rusty_sdk::{
+use rhenium_sdk::{
     syscalls,
     ui::{
         Color,
@@ -148,6 +148,12 @@ struct Game {
 
     over: bool,
 
+    /// Best score kept in the boot volume, and whether the game over
+    /// of this run was already written back.
+    high: u32,
+
+    saved: bool,
+
     rng: u32,
 }
 
@@ -174,6 +180,10 @@ impl Game {
 
             over: false,
 
+            high: 0,
+
+            saved: false,
+
             rng: 0x1234_5678,
         }
     }
@@ -191,6 +201,8 @@ impl Game {
         self.level = 1;
 
         self.over = false;
+
+        self.saved = false;
 
         self.rng = seed | 1;
 
@@ -804,19 +816,33 @@ fn draw_sidebar(
         1,
     );
 
-    window.draw_string(
-        x,
-        box_y + PREVIEW_CELL * 4 + 120,
-        "LEVEL",
-        1,
-    );
+            window.draw_string(
+            x,
+            box_y + PREVIEW_CELL * 4 + 120,
+            "LEVEL",
+            1,
+        );
 
-    window.draw_string(
-        x,
-        box_y + PREVIEW_CELL * 4 + 140,
-        number_text(game.level, &mut buffer),
-        1,
-    );
+        window.draw_string(
+            x,
+            box_y + PREVIEW_CELL * 4 + 140,
+            number_text(game.level, &mut buffer),
+            1,
+        );
+
+        window.draw_string(
+            x,
+            box_y + PREVIEW_CELL * 4 + 172,
+            "HIGH",
+            1,
+        );
+
+        window.draw_string(
+            x,
+            box_y + PREVIEW_CELL * 4 + 192,
+            number_text(game.high, &mut buffer),
+            1,
+        );
 
     // --------------------------------------------------------
     // Controls
@@ -967,6 +993,67 @@ fn number_text<'a>(
 }
 
 // ============================================================
+// High score
+// ============================================================
+//
+// The score is kept in the boot volume, which lives in RAM, so it
+// survives closing and reopening the game until the machine is
+// switched off. `TETRIS.HI` holds the number as ASCII digits.
+
+const HIGH_SCORE_PATH: &[u8] = b"TETRIS.HI";
+
+fn load_high_score() -> u32 {
+    let mut buffer = [0u8; 16];
+
+    let Some(length) = syscalls::fs_read(HIGH_SCORE_PATH, &mut buffer) else {
+        return 0;
+    };
+
+    let mut value = 0u32;
+
+    for &byte in &buffer[..length] {
+        if !byte.is_ascii_digit() {
+            return value;
+        }
+
+        value = value
+            .saturating_mul(10)
+            .saturating_add((byte - b'0') as u32);
+    }
+
+    value
+}
+
+fn save_high_score(score: u32) {
+    let mut buffer = [0u8; 12];
+
+    let digits = number_text(score, &mut buffer);
+
+    match syscalls::fs_write(HIGH_SCORE_PATH, digits.as_bytes()) {
+        Some(written) => {
+            syscalls::stdout("Tetris: saved high score ");
+            syscalls::stdout(digits);
+            syscalls::stdout(" (");
+            write_number(written as u32);
+            syscalls::stdout(" bytes)\n");
+        }
+
+        None => {
+            syscalls::stderr("Tetris: could not save the high score\n");
+        }
+    }
+}
+
+/// Log a small number without pulling in formatting machinery.
+fn write_number(value: u32) {
+    let mut buffer = [0u8; 12];
+
+    let digits = number_text(value, &mut buffer);
+
+    syscalls::stdout(digits);
+}
+
+// ============================================================
 // Entry point
 // ============================================================
 
@@ -985,12 +1072,16 @@ pub extern "C" fn _start() -> ! {
         );
 
     if window.id() == 0 {
-        syscalls::stdout(
-            "Failed to create RustyOS tetris window!\n",
+        syscalls::stderr(
+            "Failed to create RheniumOS tetris window!\n",
         );
 
         syscalls::exit(1);
     }
+
+    syscalls::stdout(
+        "RheniumOS: Tetris started\n",
+    );
 
     window.set_title(
         "Tetris",
@@ -998,6 +1089,14 @@ pub extern "C" fn _start() -> ! {
 
     let game =
         unsafe { &mut *STATE.0.get() };
+
+    game.high = load_high_score();
+
+    if game.high > 0 {
+        syscalls::stdout("Tetris: high score ");
+        write_number(game.high);
+        syscalls::stdout("\n");
+    }
 
     game.reset(
         uptime_ms() as u32
@@ -1045,6 +1144,22 @@ pub extern "C" fn _start() -> ! {
             last_fall = now;
 
             dirty = true;
+        }
+
+        // ----------------------------------------------------
+        // Game over: record a new best score once.
+        // ----------------------------------------------------
+
+        if game.over && !game.saved {
+            game.saved = true;
+
+            if game.score > game.high {
+                game.high = game.score;
+
+                save_high_score(game.high);
+
+                dirty = true;
+            }
         }
 
         if dirty {

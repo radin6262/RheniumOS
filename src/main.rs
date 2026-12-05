@@ -1,6 +1,6 @@
 fn main() {
     println!(
-        "Rusty UEFI image: {}",
-        env!("RUSTY_UEFI_IMAGE")
+        "Rhenium UEFI image: {}",
+        env!("RHENIUM_UEFI_IMAGE")
     );
 }

@@ -62,7 +62,7 @@ fn allocate_pixel_buffer(
                 core::mem::size_of::<u32>(),
             )
             .expect(
-                "Rusty: window pixel buffer overflow",
+                "Rhenium: window pixel buffer overflow",
             );
 
     // --------------------------------------------------------
@@ -80,7 +80,7 @@ fn allocate_pixel_buffer(
             PAGE_SIZE,
         )
             .expect(
-                "Rusty: window pixel buffer alignment overflow",
+                "Rhenium: window pixel buffer alignment overflow",
             ) as usize;
 
     let layout =
@@ -89,7 +89,7 @@ fn allocate_pixel_buffer(
             PAGE_SIZE as usize,
         )
             .expect(
-                "Rusty: invalid window pixel buffer layout",
+                "Rhenium: invalid window pixel buffer layout",
             );
 
     let pointer =
@@ -99,13 +99,13 @@ fn allocate_pixel_buffer(
 
     assert!(
         !pointer.is_null(),
-        "Rusty: failed to allocate window pixel buffer",
+        "Rhenium: failed to allocate window pixel buffer",
     );
 
     assert_eq!(
         (pointer as u64) & (PAGE_SIZE - 1),
         0,
-        "Rusty: window pixel buffer is not page aligned",
+        "Rhenium: window pixel buffer is not page aligned",
     );
 
     // --------------------------------------------------------
@@ -120,12 +120,12 @@ fn allocate_pixel_buffer(
             pointer as u64,
         )
             .expect(
-                "Rusty: window pixel buffer is not mapped",
+                "Rhenium: window pixel buffer is not mapped",
             );
 
     assert_eq!(
         translated, pointer as u64,
-        "Rusty: window pixel buffer is not identity mapped",
+        "Rhenium: window pixel buffer is not identity mapped",
     );
 
     let pixels =
@@ -208,16 +208,16 @@ impl Window {
         z_index: usize,
         owner_pid: u64,
     ) -> Self {
-        assert!(width > 0, "Rusty: window width cannot be zero");
-        assert!(height > 0, "Rusty: window height cannot be zero");
-        assert!(width <= MAX_WINDOW_WIDTH, "Rusty: window width is too large");
-        assert!(height <= MAX_WINDOW_HEIGHT, "Rusty: window height is too large");
+        assert!(width > 0, "Rhenium: window width cannot be zero");
+        assert!(height > 0, "Rhenium: window height cannot be zero");
+        assert!(width <= MAX_WINDOW_WIDTH, "Rhenium: window width is too large");
+        assert!(height <= MAX_WINDOW_HEIGHT, "Rhenium: window height is too large");
 
         let pixel_count = width
             .checked_mul(height)
-            .expect("Rusty: window pixel count overflow");
+            .expect("Rhenium: window pixel count overflow");
 
-        assert!(pixel_count <= MAX_WINDOW_PIXELS, "Rusty: window is too large");
+        assert!(pixel_count <= MAX_WINDOW_PIXELS, "Rhenium: window is too large");
 
         let (
             pixels,

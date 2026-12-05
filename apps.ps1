@@ -6,7 +6,7 @@ $ErrorActionPreference = "Stop"
 $ProjectRoot = $PSScriptRoot
 
 Write-Host "========================================"
-Write-Host " Building RustyOS Userspace Applications"
+Write-Host " Building RheniumOS Userspace Applications"
 Write-Host "========================================"
 Write-Host ""
 
@@ -20,7 +20,7 @@ Write-Host ""
 # so it must exist before `cargo build`.
 # ============================================================
 
-Write-Host "[1/5] Building File Explorer..."
+Write-Host "[1/7] Building File Explorer..."
 Write-Host ""
 
 & powershell `
@@ -32,14 +32,14 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 Write-Host ""
-Write-Host "[1/5] File Explorer build complete."
+Write-Host "[1/7] File Explorer build complete."
 Write-Host ""
 
 # ============================================================
 # Build Terminal second
 # ============================================================
 
-Write-Host "[2/5] Building Terminal..."
+Write-Host "[2/7] Building Terminal..."
 Write-Host ""
 
 & powershell `
@@ -51,14 +51,14 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 Write-Host ""
-Write-Host "[2/5] Terminal build complete."
+Write-Host "[2/7] Terminal build complete."
 Write-Host ""
 
 # ============================================================
 # Build Launcher third
 # ============================================================
 
-Write-Host "[3/5] Building Launcher..."
+Write-Host "[3/7] Building Launcher..."
 Write-Host ""
 
 & powershell `
@@ -79,7 +79,7 @@ Write-Host ""
 #     include_bytes!("../../user/notepad/Notepad")
 # ============================================================
 
-Write-Host "[4/5] Building Notepad..."
+Write-Host "[4/7] Building Notepad..."
 Write-Host ""
 
 & powershell `
@@ -100,7 +100,7 @@ Write-Host ""
 #     include_bytes!("../../user/tetris/Tetris")
 # ============================================================
 
-Write-Host "[5/5] Building Tetris..."
+Write-Host "[5/7] Building Tetris..."
 Write-Host ""
 
 & powershell `
@@ -111,6 +111,48 @@ if ($LASTEXITCODE -ne 0) {
     throw "Tetris build failed"
 }
 
+# ============================================================
+# Build Pictures sixth
+#
+# The kernel embeds it as well:
+#
+#     include_bytes!("../../user/pictures/Pictures")
+# ============================================================
+
+Write-Host "[6/7] Building Pictures..."
+Write-Host ""
+
+& powershell `
+    -ExecutionPolicy Bypass `
+    -File (Join-Path $ProjectRoot "user\pictures\build.ps1")
+
+if ($LASTEXITCODE -ne 0) {
+    throw "Pictures build failed"
+}
+
+Write-Host ""
+
+# ============================================================
+# Build Control Panel seventh
+#
+# The kernel embeds it as well:
+#
+#     include_bytes!("../../user/control/ControlPanel")
+# ============================================================
+
+Write-Host "[7/7] Building Control Panel..."
+Write-Host ""
+
+& powershell `
+    -ExecutionPolicy Bypass `
+    -File (Join-Path $ProjectRoot "user\control\build.ps1")
+
+if ($LASTEXITCODE -ne 0) {
+    throw "Control Panel build failed"
+}
+
+Write-Host ""
+Write-Host "[7/7] Control Panel build complete."
 Write-Host ""
 Write-Host "========================================"
 Write-Host " Userspace build complete!"
@@ -130,4 +172,10 @@ Write-Host "  $ProjectRoot\user\notepad\Notepad"
 Write-Host ""
 Write-Host "Tetris:"
 Write-Host "  $ProjectRoot\user\tetris\Tetris"
+Write-Host ""
+Write-Host "Pictures:"
+Write-Host "  $ProjectRoot\user\pictures\Pictures"
+Write-Host ""
+Write-Host "Control Panel:"
+Write-Host "  $ProjectRoot\user\control\ControlPanel"
 Write-Host ""

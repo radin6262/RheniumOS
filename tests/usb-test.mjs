@@ -1,5 +1,5 @@
 // ============================================================
-// RustyOS xHCI/USB input test
+// RheniumOS xHCI/USB input test
 // ============================================================
 //
 // Boots the UEFI image with two qemu-xhci controllers but no USB devices,
@@ -61,7 +61,7 @@ function findImage() {
                 if (depth < 4) {
                     collect(full, depth + 1);
                 }
-            } else if (entry.name === 'rusty-uefi.img') {
+            } else if (entry.name === 'rhenium-uefi.img') {
                 candidates.push(full);
             }
         }
@@ -70,7 +70,7 @@ function findImage() {
     collect(buildDir, 0);
 
     if (candidates.length === 0) {
-        throw new Error('no rusty-uefi.img found; run cargo build first');
+        throw new Error('no rhenium-uefi.img found; run cargo build first');
     }
 
     candidates.sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs);
@@ -208,7 +208,7 @@ async function main() {
     fs.mkdirSync(OUT_DIR, { recursive: true });
     fs.writeFileSync(SERIAL_LOG, '');
 
-    console.log('RustyOS USB test');
+    console.log('RheniumOS USB test');
     console.log(`  image:  ${image}`);
     console.log(`  serial: ${SERIAL_LOG}`);
     console.log('');

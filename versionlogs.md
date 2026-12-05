@@ -1,3 +1,14 @@
+## Official Commit #7
+- the font rasterizer moved to userspace: new RustySDK `ui::font` module rasterizes TrueType glyphs in Ring 3 (ttf-parser, no_std, no allocator)
+- fonts are loaded from the boot RAM disk (`FONTS/*.TTF`); the selection is persisted in `FONT.CFG` and defaults to `FONTS/CASCADIA.TTF`
+- `Window::draw_string` now writes glyph pitches straight into the window's shared pixel buffer, so application text no longer crosses the syscall boundary; no app calls `SYS_DRAW_STRING` anymore
+- the kernel rasterizer stays in place for the window chrome: title bars, taskbar, Start menu and the boot UI still use the built-in font
+- new `SYS_FS_LIST_DIR` so an application can enumerate the RAM disk
+- new Control Panel application (last Start menu entry): opens on a home page, its Fonts button opens the font window that lists `FONTS/`, marks the active face, previews it and writes `FONT.CFG` when a row is clicked
+- the font window notes that applications which are already open keep the last font configuration until they are restarted
+- compositor: only the focused visible window can consume a pending click (`Chrome::frame_contains`), so background windows no longer swallow a click meant for the window on top
+- RAM disk ships `FONTS/CASCADIA.TTF` and `FONT.CFG`; `apps.ps1` builds seven applications and `tests/shm-test.mjs` covers the Control Panel
+
 ## Official Commit #6
 - Say hello to the all new makeusb tool. (A graphical user interface for flashing a USB for RustyOS.)
 - The UI style has changed to a Win2K style.

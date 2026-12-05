@@ -29,7 +29,7 @@ use super::{
 //
 // User ELF code pages are executable.
 //
-// For the current Rusty userspace ABI, this function deliberately
+// For the current Rhenium userspace ABI, this function deliberately
 // does NOT apply NO_EXECUTE.
 //
 // User stacks should be mapped separately with their own NX flags.
@@ -89,7 +89,7 @@ pub unsafe fn map_user_page(
                 &mut frame_allocator,
             )
             .expect(
-                "Rusty: failed to map user page",
+                "Rhenium: failed to map user page",
             )
             .flush();
     }

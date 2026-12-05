@@ -1,5 +1,5 @@
 // ============================================================
-// RustyOS Notepad
+// RheniumOS Notepad
 // ============================================================
 //
 // A Ring 3 text editor. Typing appends to the page, backspace
@@ -28,7 +28,7 @@
 use core::cell::UnsafeCell;
 use core::panic::PanicInfo;
 
-use rusty_sdk::{
+use rhenium_sdk::{
     syscalls,
     ui::{
         Color,
@@ -77,6 +77,24 @@ const VISIBLE_ROWS: usize = (TEXT_BOTTOM - TEXT_Y) / LINE_HEIGHT;
 const TEXT_CAPACITY: usize = 4096;
 
 // ============================================================
+// Saving
+// ============================================================
+//
+// The page is written to the boot volume, which lives in RAM: it
+// survives closing and reopening Notepad until the machine is
+// switched off. The Save button always writes the same file.
+
+const SAVE_PATH: &[u8] = b"NOTES.TXT";
+
+const SAVE_WIDTH: usize = 72;
+
+const SAVE_HEIGHT: usize = 16;
+
+const SAVE_X: usize = WIDTH - SAVE_WIDTH - 8;
+
+const SAVE_Y: usize = HEIGHT - STATUS_HEIGHT + 3;
+
+// ============================================================
 // Colors
 // ============================================================
 
@@ -88,6 +106,10 @@ const STATUS_FACE: Color = Color::rgb(0x3A, 0x3A, 0x46);
 
 const STATUS_LINE: Color = Color::rgb(0x6A, 0x6A, 0x82);
 
+const BUTTON_FACE: Color = Color::rgb(0xB8, 0xB8, 0xC4);
+
+const BUTTON_SHADE: Color = Color::rgb(0x3A, 0x3A, 0x46);
+
 // ============================================================
 // Editor
 // ============================================================
@@ -96,6 +118,11 @@ struct Editor {
     text: [u8; TEXT_CAPACITY],
 
     length: usize,
+
+    /// Feedback from the last save, empty when there is nothing to say.
+    note: [u8; 40],
+
+    note_length: usize,
 }
 
 impl Editor {
@@ -104,6 +131,10 @@ impl Editor {
             text: [0u8; TEXT_CAPACITY],
 
             length: 0,
+
+            note: [0u8; 40],
+
+            note_length: 0,
         }
     }
 
@@ -135,6 +166,51 @@ impl Editor {
 
         true
     }
+
+    /// Write the page to the boot volume, replacing the previous copy.
+    fn save(
+        &mut self,
+    ) -> bool {
+        self.note_length = 0;
+
+        let Some(written) = syscalls::fs_write(SAVE_PATH, &self.text[..self.length]) else {
+            set_note(&mut self.note, &mut self.note_length, b"Save failed");
+
+            return false;
+        };
+
+        let mut length = 0usize;
+
+        push_text(&mut self.note, &mut length, "Saved NOTES.TXT (");
+
+        push_number(&mut self.note, &mut length, written);
+
+        push_text(
+            &mut self.note,
+            &mut length,
+            if written == 1 {
+                " byte)"
+            } else {
+                " bytes)"
+            },
+        );
+
+        self.note_length = length;
+
+        true
+    }
+}
+
+fn set_note(
+    note: &mut [u8],
+    note_length: &mut usize,
+    text: &[u8],
+) {
+    let count = text.len().min(note.len());
+
+    note[..count].copy_from_slice(&text[..count]);
+
+    *note_length = count;
 }
 
 struct State(
@@ -409,10 +485,62 @@ fn draw(
             1,
         );
     }
+
+    // --------------------------------------------------------
+    // Save feedback
+    // --------------------------------------------------------
+
+    if editor.note_length > 0 {
+        if let Ok(note) =
+            core::str::from_utf8(&editor.note[..editor.note_length])
+        {
+            window.draw_string(
+                260,
+                HEIGHT - STATUS_HEIGHT + 6,
+                note,
+                1,
+            );
+        }
+    }
+
+    // --------------------------------------------------------
+    // Save button
+    // --------------------------------------------------------
+
+    window.fill_rect(
+        SAVE_X,
+        SAVE_Y,
+        SAVE_WIDTH,
+        SAVE_HEIGHT,
+        BUTTON_FACE,
+    );
+
+    window.fill_rect(
+        SAVE_X,
+        SAVE_Y,
+        SAVE_WIDTH,
+        1,
+        Color::WHITE,
+    );
+
+    window.fill_rect(
+        SAVE_X,
+        SAVE_Y + SAVE_HEIGHT - 1,
+        SAVE_WIDTH,
+        1,
+        BUTTON_SHADE,
+    );
+
+    window.draw_string(
+        SAVE_X + (SAVE_WIDTH - 32) / 2,
+        SAVE_Y + 4,
+        "Save",
+        1,
+    );
 }
 
 fn push_text(
-    buffer: &mut [u8; 48],
+    buffer: &mut [u8],
     length: &mut usize,
     text: &str,
 ) {
@@ -428,7 +556,7 @@ fn push_text(
 }
 
 fn push_number(
-    buffer: &mut [u8; 48],
+    buffer: &mut [u8],
     length: &mut usize,
     mut value: usize,
 ) {
@@ -480,12 +608,16 @@ pub extern "C" fn _start() -> ! {
         );
 
     if window.id() == 0 {
-        syscalls::stdout(
-            "Failed to create RustyOS notepad window!\n",
+        syscalls::stderr(
+            "Failed to create RheniumOS notepad window!\n",
         );
 
         syscalls::exit(1);
     }
+
+    syscalls::stdout(
+        "RheniumOS: Notepad started\n",
+    );
 
     window.set_title(
         "Notepad",
@@ -493,6 +625,13 @@ pub extern "C" fn _start() -> ! {
 
     let editor =
         unsafe { &mut *STATE.0.get() };
+
+    // Pick up whatever the previous session saved.
+    if let Some(length) = syscalls::fs_read(SAVE_PATH, &mut editor.text) {
+        editor.length = length.min(TEXT_CAPACITY);
+
+        syscalls::stdout("Notepad: loaded NOTES.TXT\n");
+    }
 
     draw(
         &mut window,
@@ -508,13 +647,33 @@ pub extern "C" fn _start() -> ! {
     let mut buffer = [0u8; 1];
 
     loop {
+        // Non-blocking: a blocking read would sleep until a key
+        // arrives and the Save button would never be polled.
         let count =
-            syscalls::read(
-                0,
+            syscalls::read_nonblock(
+                syscalls::STDIN_NONBLOCK,
                 &mut buffer,
             );
 
-        if count == 0 {
+        if count != 1 {
+            // The Save button is hit-tested against the window's
+            // current screen origin, because the title bar can be
+            // dragged.
+            if save_clicked(&window) {
+                if editor.save() {
+                    syscalls::stdout("Notepad: saved NOTES.TXT\n");
+                } else {
+                    syscalls::stderr("Notepad: could not save NOTES.TXT\n");
+                }
+
+                draw(
+                    &mut window,
+                    editor,
+                );
+
+                window.present();
+            }
+
             syscalls::yield_now();
 
             continue;
@@ -535,6 +694,10 @@ pub extern "C" fn _start() -> ! {
             };
 
         if changed {
+            // The last save message describes the file as it was; the
+            // page has changed since.
+            editor.note_length = 0;
+
             draw(
                 &mut window,
                 editor,
@@ -543,6 +706,25 @@ pub extern "C" fn _start() -> ! {
             window.present();
         }
     }
+}
+
+// ============================================================
+// Save button hit testing
+// ============================================================
+
+fn save_clicked(
+    window: &Window,
+) -> bool {
+    let Some((origin_x, origin_y)) = syscalls::window_origin(window.id()) else {
+        return false;
+    };
+
+    syscalls::sys_click_rect((
+        (origin_x + SAVE_X as i32) as usize,
+        (origin_y + SAVE_Y as i32) as usize,
+        SAVE_WIDTH,
+        SAVE_HEIGHT,
+    ))
 }
 
 // ============================================================

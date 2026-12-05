@@ -4,7 +4,7 @@ $AppDir = $PSScriptRoot
 $TargetDir = Join-Path $AppDir "target"
 
 Write-Host "========================================"
-Write-Host " Building RustyOS Tetris"
+Write-Host " Building RheniumOS Tetris"
 Write-Host "========================================"
 
 # ============================================================

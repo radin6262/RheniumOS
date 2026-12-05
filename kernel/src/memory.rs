@@ -161,7 +161,7 @@ pub unsafe fn mapper_mut()
         Ordering::Acquire,
     ) == 0 {
         panic!(
-            "Rusty: page mapper not initialized",
+            "Rhenium: page mapper not initialized",
         );
     }
 
@@ -274,7 +274,7 @@ unsafe fn init_mapper(
             .physical_memory_offset
             .into_option()
             .expect(
-                "Rusty: physical memory mapping unavailable",
+                "Rhenium: physical memory mapping unavailable",
             );
 
     PHYSICAL_MEMORY_OFFSET.store(
@@ -299,7 +299,7 @@ unsafe fn init_mapper(
                 level_4_physical,
             )
             .expect(
-                "Rusty: L4 virtual address overflow",
+                "Rhenium: L4 virtual address overflow",
             );
 
     let level_4_table =
@@ -368,7 +368,7 @@ fn identity_map_2m(
                 virtual_address,
             )
                 .expect(
-                    "Rusty: invalid 2 MiB virtual page",
+                    "Rhenium: invalid 2 MiB virtual page",
                 );
 
         let frame =
@@ -379,7 +379,7 @@ fn identity_map_2m(
                 ),
             )
                 .expect(
-                    "Rusty: invalid 2 MiB physical frame",
+                    "Rhenium: invalid 2 MiB physical frame",
                 );
 
         let flags =
@@ -431,7 +431,7 @@ pub unsafe fn identity_map_mmio(
                 size as u64,
             )
             .expect(
-                "Rusty: MMIO range overflow",
+                "Rhenium: MMIO range overflow",
             );
 
     let end =
@@ -440,7 +440,7 @@ pub unsafe fn identity_map_mmio(
             PAGE_SIZE,
         )
             .expect(
-                "Rusty: MMIO alignment overflow",
+                "Rhenium: MMIO alignment overflow",
             );
 
     let mut physical =
@@ -462,7 +462,7 @@ pub unsafe fn identity_map_mmio(
                     != physical
                 {
                     panic!(
-                        "Rusty: MMIO virtual address collision",
+                        "Rhenium: MMIO virtual address collision",
                     );
                 }
             } else {
@@ -474,7 +474,7 @@ pub unsafe fn identity_map_mmio(
                         ),
                     )
                         .expect(
-                            "Rusty: invalid MMIO page",
+                            "Rhenium: invalid MMIO page",
                         );
 
                 let frame =
@@ -485,7 +485,7 @@ pub unsafe fn identity_map_mmio(
                         ),
                     )
                         .expect(
-                            "Rusty: invalid MMIO frame",
+                            "Rhenium: invalid MMIO frame",
                         );
 
                 let flags =
@@ -505,7 +505,7 @@ pub unsafe fn identity_map_mmio(
                         &mut frame_allocator,
                     )
                     .expect(
-                        "Rusty: failed to identity-map xHCI MMIO",
+                        "Rhenium: failed to identity-map xHCI MMIO",
                     )
                     .flush();
             }
@@ -517,7 +517,7 @@ pub unsafe fn identity_map_mmio(
                     PAGE_SIZE,
                 )
                 .expect(
-                    "Rusty: MMIO physical address overflow",
+                    "Rhenium: MMIO physical address overflow",
                 );
     }
 }
@@ -544,7 +544,7 @@ pub fn init(
         )
     else {
         panic!(
-            "Rusty: no usable 128 MiB DMA region found",
+            "Rhenium: no usable 128 MiB DMA region found",
         );
     };
 
@@ -561,7 +561,7 @@ pub fn init(
                 PAGE_TABLE_RESERVE_SIZE,
             )
             .expect(
-                "Rusty: page-table reserve overflow",
+                "Rhenium: page-table reserve overflow",
             );
 
     // ========================================================
@@ -583,12 +583,12 @@ pub fn init(
                 USB_DMA_SIZE,
             )
             .expect(
-                "Rusty: USB DMA region underflow",
+                "Rhenium: USB DMA region underflow",
             );
 
     if kernel_heap_end <= kernel_heap_start {
         panic!(
-            "Rusty: USB DMA region leaves no kernel heap",
+            "Rhenium: USB DMA region leaves no kernel heap",
         );
     }
 
@@ -619,7 +619,7 @@ pub fn init(
             physical,
         ) {
             panic!(
-                "Rusty: could not identity-map kernel/DMA memory",
+                "Rhenium: could not identity-map kernel/DMA memory",
             );
         }
 
@@ -629,7 +629,7 @@ pub fn init(
                     LARGE_PAGE_SIZE,
                 )
                 .expect(
-                    "Rusty: kernel/DMA mapping overflow",
+                    "Rhenium: kernel/DMA mapping overflow",
                 );
     }
 }

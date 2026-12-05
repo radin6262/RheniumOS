@@ -534,7 +534,7 @@ pub fn create_process(
         Ordering::Acquire,
     ) {
         panic!(
-            "Rusty: process manager not initialized"
+            "Rhenium: process manager not initialized"
         );
     }
 
@@ -548,7 +548,7 @@ pub fn create_process(
         manager
             .find_free_slot()
             .expect(
-                "Rusty: process table is full",
+                "Rhenium: process table is full",
             );
 
     let pid =
@@ -560,7 +560,7 @@ pub fn create_process(
     assert_ne!(
         pid,
         0,
-        "Rusty: PID allocator wrapped",
+        "Rhenium: PID allocator wrapped",
     );
 
     let process =
@@ -618,7 +618,7 @@ pub fn create_elf_process(
         Ordering::Acquire,
     ) {
         panic!(
-            "Rusty: process manager not initialized"
+            "Rhenium: process manager not initialized"
         );
     }
 
@@ -632,7 +632,7 @@ pub fn create_elf_process(
         manager
             .find_free_slot()
             .expect(
-                "Rusty: process table is full",
+                "Rhenium: process table is full",
             );
 
     let pid =
@@ -644,7 +644,7 @@ pub fn create_elf_process(
     assert_ne!(
         pid,
         0,
-        "Rusty: PID allocator wrapped",
+        "Rhenium: PID allocator wrapped",
     );
 
     let process =
@@ -890,21 +890,21 @@ pub unsafe fn enter_current(
 
         let pid =
             manager.current.expect(
-                "Rusty: no current process",
+                "Rhenium: no current process",
             );
 
         let process =
             manager
                 .find_process(pid)
                 .expect(
-                    "Rusty: current process missing",
+                    "Rhenium: current process missing",
                 );
 
         if process.state
             != ProcessState::Running
         {
             panic!(
-                "Rusty: current process is not Running",
+                "Rhenium: current process is not Running",
             );
         }
 

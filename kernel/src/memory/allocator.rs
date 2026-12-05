@@ -789,7 +789,7 @@ pub(super) fn init_regions(
         >= page_table_end
     {
         panic!(
-            "Rusty: invalid page-table allocator range",
+            "Rhenium: invalid page-table allocator range",
         );
     }
 
@@ -797,13 +797,13 @@ pub(super) fn init_regions(
         >= kernel_heap_end
     {
         panic!(
-            "Rusty: invalid kernel heap range",
+            "Rhenium: invalid kernel heap range",
         );
     }
 
     if dma_start >= dma_end {
         panic!(
-            "Rusty: invalid DMA allocator range",
+            "Rhenium: invalid DMA allocator range",
         );
     }
 
@@ -811,7 +811,7 @@ pub(super) fn init_regions(
         > dma_start
     {
         panic!(
-            "Rusty: kernel heap overlaps DMA region",
+            "Rhenium: kernel heap overlaps DMA region",
         );
     }
 
@@ -885,7 +885,7 @@ pub(super) fn init_regions(
         || dma_size == 0
     {
         panic!(
-            "Rusty: allocator region size is zero",
+            "Rhenium: allocator region size is zero",
         );
     }
 }
@@ -932,7 +932,7 @@ pub fn physical_to_virtual(
                 physical,
             )
             .expect(
-                "Rusty: physical-to-virtual overflow",
+                "Rhenium: physical-to-virtual overflow",
             );
 
     virtual_address as *mut u8
@@ -1073,7 +1073,7 @@ pub fn copy_to_frame(
     assert!(
         data.len()
             <= PAGE_SIZE as usize,
-        "Rusty: frame copy overflow",
+        "Rhenium: frame copy overflow",
     );
 
     let destination =
@@ -1125,7 +1125,7 @@ pub fn allocate_dma_region(
     // --------------------------------------------------------
     // Convert everything to u64.
     //
-    // Rusty is x86_64, so usize == u64 here.
+    // Rhenium is x86_64, so usize == u64 here.
     // Keeping the allocator entirely in u64 prevents mixing
     // usize/u64 in the atomic physical-address allocator.
     // --------------------------------------------------------

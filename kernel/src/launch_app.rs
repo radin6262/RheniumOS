@@ -155,6 +155,17 @@ pub fn spawn_request(
             crate::wm::compositor::LaunchRequest::Tetris => {
                 ("Tetris", crate::desktop::TETRIS_ELF)
             }
+
+            crate::wm::compositor::LaunchRequest::Pictures => {
+                ("Pictures", crate::desktop::PICTURES_ELF)
+            }
+
+            crate::wm::compositor::LaunchRequest::ControlPanel => {
+                (
+                    "Control Panel",
+                    crate::desktop::CONTROL_PANEL_ELF,
+                )
+            }
         };
 
     crate::serial::write_str(

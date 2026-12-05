@@ -4,7 +4,7 @@
 // PS/2 (i8042) input controller
 // ============================================================
 //
-// Rusty's input stack is the legacy PS/2 path: the kernel talks to the
+// Rhenium's input stack is the legacy PS/2 path: the kernel talks to the
 // i8042 keyboard controller that every PC provides instead of enumerating
 // USB HID devices over xHCI.
 //

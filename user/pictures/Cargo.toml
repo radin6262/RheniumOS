@@ -1,0 +1,19 @@
+[package]
+name = "Pictures"
+version = "0.1.0"
+edition = "2024"
+
+[workspace]
+
+[dependencies]
+rhenium-sdk = { path = "../../../RustySDK" }
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
+
+[[bin]]
+name = "Pictures"
+path = "src/main.rs"

@@ -15,7 +15,7 @@ $TerminalElf = Join-Path `
     "Terminal"
 
 Write-Host "========================================"
-Write-Host " Building RustyOS Launcher"
+Write-Host " Building RheniumOS Launcher"
 Write-Host "========================================"
 
 # ============================================================

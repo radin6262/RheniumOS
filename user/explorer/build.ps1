@@ -4,7 +4,7 @@ $AppDir = $PSScriptRoot
 $TargetDir = Join-Path $AppDir "target"
 
 Write-Host "========================================"
-Write-Host " Building RustyOS File Explorer"
+Write-Host " Building RheniumOS File Explorer"
 Write-Host "========================================"
 
 # ============================================================

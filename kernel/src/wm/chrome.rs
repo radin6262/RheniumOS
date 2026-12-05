@@ -137,8 +137,14 @@ const FOLDER_LIGHT: u32 = 0xFFE9A3;
 const FOLDER_DARK: u32 = 0x8A6D00;
 
 /// Programs listed in the Start menu, top to bottom.
-pub const START_MENU_ITEMS: [&str; 4] =
-    ["Terminal", "File Explorer", "Notepad", "Tetris"];
+pub const START_MENU_ITEMS: [&str; 6] = [
+    "Terminal",
+    "File Explorer",
+    "Notepad",
+    "Tetris",
+    "Pictures",
+    "Control Panel",
+];
 
 // ============================================================
 // Window frame geometry
@@ -826,7 +832,7 @@ impl Chrome {
             surface,
             sidebar_x + START_MENU_SIDEBAR_WIDTH - 6,
             sidebar_y + sidebar_height - 10,
-            "RustyOS",
+            "RheniumOS",
         );
 
         // ----------------------------------------------------
@@ -1218,7 +1224,7 @@ impl Chrome {
 
         let title =
             if window.title.is_empty() {
-                "RustyOS"
+                "RheniumOS"
             } else {
                 window.title()
             };
@@ -1720,8 +1726,171 @@ fn draw_menu_icon(
 
         2 => draw_notepad_icon(surface, x, y),
 
-        _ => draw_tetris_icon(surface, x, y),
+        3 => draw_tetris_icon(surface, x, y),
+
+        4 => draw_pictures_icon(surface, x, y),
+
+        _ => draw_control_panel_icon(surface, x, y),
     }
+}
+
+/// A small display panel with a title strip, colour swatches and a
+/// slider, standing in for the Control Panel.
+fn draw_control_panel_icon(
+    surface: &mut Surface,
+    x: i64,
+    y: i64,
+) {
+    // Face plate.
+    surface.rect(
+        x + 2,
+        y + 3,
+        22,
+        20,
+        0xD8D8E4,
+        0xFF,
+    );
+
+    draw_bevel(
+        surface,
+        x + 2,
+        y + 3,
+        22,
+        20,
+        true,
+    );
+
+    // Title strip.
+    surface.rect(
+        x + 5,
+        y + 6,
+        16,
+        4,
+        0x2E4A8C,
+        0xFF,
+    );
+
+    // Colour swatches.
+    surface.rect(
+        x + 5,
+        y + 12,
+        4,
+        4,
+        0xC03030,
+        0xFF,
+    );
+
+    surface.rect(
+        x + 11,
+        y + 12,
+        4,
+        4,
+        0x30A050,
+        0xFF,
+    );
+
+    surface.rect(
+        x + 17,
+        y + 12,
+        4,
+        4,
+        0x3A6AD0,
+        0xFF,
+    );
+
+    // Slider track and knob.
+    surface.rect(
+        x + 5,
+        y + 19,
+        16,
+        2,
+        0x9090A0,
+        0xFF,
+    );
+
+    surface.rect(
+        x + 13,
+        y + 18,
+        3,
+        4,
+        0x303038,
+        0xFF,
+    );
+}
+
+fn draw_pictures_icon(
+    surface: &mut Surface,
+    x: i64,
+    y: i64,
+) {
+    // Page.
+    surface.rect(
+        x + 3,
+        y + 1,
+        20,
+        24,
+        WHITE,
+        0xFF,
+    );
+
+    draw_bevel(
+        surface,
+        x + 3,
+        y + 1,
+        20,
+        24,
+        true,
+    );
+
+    // Sky.
+    surface.rect(
+        x + 5,
+        y + 3,
+        16,
+        20,
+        0x59A7E0,
+        0xFF,
+    );
+
+    // Sun.
+    surface.rect(
+        x + 7,
+        y + 5,
+        4,
+        4,
+        0xF7D34C,
+        0xFF,
+    );
+
+    // Hills: two stepped triangles.
+    for step in 0..7 {
+        surface.row(
+            x + 5 + step,
+            y + 15 - step,
+            (16 - 2 * step) as usize,
+            0x2E9E3C,
+            0xFF,
+        );
+    }
+
+    surface.rect(
+        x + 5,
+        y + 16,
+        16,
+        7,
+        0x2E9E3C,
+        0xFF,
+    );
+
+    // Path.
+    surface.rect(
+        x + 11,
+        y + 19,
+        4,
+        4,
+        0xD8C08A,
+        0xFF,
+    );
 }
 
 fn draw_terminal_icon(

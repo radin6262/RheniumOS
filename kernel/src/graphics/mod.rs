@@ -35,7 +35,7 @@ pub use buffer::{
 //     );
 //
 //     //
-//     // Build the static Rusty background + panel.
+//     // Build the static Rhenium background + panel.
 //     //
 //     ui::build_base();
 //
@@ -63,9 +63,26 @@ pub fn init(
 
     crate::serial::write_str("graphics: UI build OK\n");
 
+    // Start the splash with the bar already moving: the boot sequence
+    // advances it as each subsystem comes up.
+    ui::show_progress(15);
+
     buffer::present(framebuffer);
 
     crate::serial::write_str("graphics: present OK\n");
+}
+
+/// Advance the boot progress bar and push the splash out again.
+///
+/// The boot sequence calls this as each subsystem comes up, so the
+/// splash stays on screen instead of freezing at zero.
+pub fn boot_progress(
+    framebuffer: &mut FrameBuffer,
+    percent: u8,
+) {
+    ui::show_progress(percent);
+
+    buffer::present(framebuffer);
 }
 
 pub fn width() -> usize {

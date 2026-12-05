@@ -325,7 +325,7 @@ pub fn init() {
 
     let face =
         Face::parse(FONT_DATA, 0)
-            .expect("Rusty: invalid TTF font");
+            .expect("Rhenium: invalid TTF font");
 
     crate::serial::write_str(
         "font: TTF parsed\n",
@@ -382,7 +382,7 @@ unsafe fn state_mut() -> &'static mut FontState {
         (*FONT.state.get())
             .as_mut()
             .expect(
-                "Rusty: font not initialized",
+                "Rhenium: font not initialized",
             )
     }
 }

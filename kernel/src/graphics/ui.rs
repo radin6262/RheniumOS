@@ -2,21 +2,23 @@
 // Boot screen
 // ============================================================
 //
-// The first frame the kernel presents: a dark backdrop with the
-// Rust crab, the system name and a startup line. It stays on
-// screen while the window manager, PS/2 and USB come up, then the
-// desktop paints over it.
+// The first frame the kernel presents: a dark backdrop with a
+// ReactOS-style atom mark, the system name and a startup line. It
+// stays on screen while the window manager, PS/2 and USB come up,
+// then the desktop paints over it.
 //
-// The crab is built from filled circles and stamped dot lines, so
-// it needs no image data and stays crisp at any resolution:
+// The mark is built from filled circles and stamped dot lines, so it
+// needs no image data and stays crisp at any resolution:
 //
-//     shell     three overlapping circles make a wide dome
-//     claws     a circle with a bite taken out of it
-//     legs      tapered dot lines under the shell
-//     eyes      white circles with a pupil and a glint
+//     orbits     three ellipses, rotated 60 degrees apart
+//     nucleus    a filled circle with a lit highlight
+//     electrons  small bright circles riding the orbits
 //
-// Everything is drawn into the working frame, which is copied into
-// the base image so the static-background paths see it too.
+// A segmented progress bar under the wordmark is advanced from the
+// boot sequence by `show_progress`, which redraws the bar on top of
+// the cached splash. Everything is drawn into the working frame,
+// which is copied into the base image so the static-background
+// paths see it too.
 //
 // ============================================================
 
@@ -31,58 +33,61 @@ use super::{
 // ============================================================
 
 const BACKGROUND: Color = Color {
-    r: 0x12,
-    g: 0x14,
-    b: 0x1B,
+    r: 0x0B,
+    g: 0x0F,
+    b: 0x16,
     a: 255,
 };
 
-const SHELL: Color = Color {
-    r: 0xC4,
-    g: 0x52,
-    b: 0x1F,
+/// ReactOS blue: the orbit strokes and the nucleus.
+const ACCENT: Color = Color {
+    r: 0x3B,
+    g: 0x8F,
+    b: 0xD4,
     a: 255,
 };
 
-const SHELL_DARK: Color = Color {
-    r: 0x8F,
-    g: 0x36,
-    b: 0x15,
+/// Lit highlight on the nucleus and the electron dots.
+const ACCENT_LIGHT: Color = Color {
+    r: 0xB8,
+    g: 0xDE,
+    b: 0xF7,
     a: 255,
 };
 
-const SHELL_LIGHT: Color = Color {
-    r: 0xE0,
-    g: 0x7A,
-    b: 0x3C,
+/// Deep blue used for the progress-bar frame.
+const ACCENT_DIM: Color = Color {
+    r: 0x1E,
+    g: 0x4F,
+    b: 0x79,
     a: 255,
 };
 
-const EYE: Color = Color {
-    r: 0xF7,
-    g: 0xF0,
-    b: 0xE8,
+const BAR_FILL: Color = Color {
+    r: 0x4E,
+    g: 0xA6,
+    b: 0xE0,
     a: 255,
 };
 
-const PUPIL: Color = Color {
-    r: 0x14,
-    g: 0x16,
-    b: 0x1C,
+const BAR_TRACK: Color = Color {
+    r: 0x16,
+    g: 0x1D,
+    b: 0x28,
     a: 255,
 };
 
 const TITLE: Color = Color {
     r: 0xF2,
-    g: 0xF4,
-    b: 0xF8,
+    g: 0xF5,
+    b: 0xFA,
     a: 255,
 };
 
 const MUTED: Color = Color {
-    r: 0x8A,
-    g: 0x92,
-    b: 0xA6,
+    r: 0x7E,
+    g: 0x8A,
+    b: 0xA0,
     a: 255,
 };
 
@@ -105,16 +110,16 @@ pub fn build_base() {
         BACKGROUND,
     );
 
-    // The crab sits a little above the middle, leaving room for the
-    // wordmark underneath.
+    // The mark sits a little above the middle, leaving room for the
+    // wordmark and the progress bar underneath.
     let center_x =
         width as i64 / 2;
 
     let center_y =
         height as i64 / 2
-            - height as i64 / 12;
+            - height as i64 / 8;
 
-    draw_crab(
+    draw_logo(
         center_x,
         center_y,
     );
@@ -122,6 +127,30 @@ pub fn build_base() {
     draw_wordmark(
         width,
         center_y,
+    );
+
+    draw_bar(
+        0,
+    );
+
+    copy_frame_into_base();
+}
+
+/// Advance the boot progress bar and keep the cached splash in sync.
+///
+/// `percent` is clamped to 0..=100. Each call rebuilds the frame from
+/// the base image, so the bar never smears.
+pub fn show_progress(
+    percent: u8,
+) {
+    if !buffer::is_initialized() {
+        return;
+    }
+
+    buffer::begin_frame();
+
+    draw_bar(
+        percent.min(100),
     );
 
     copy_frame_into_base();
@@ -132,7 +161,7 @@ fn draw_wordmark(
     center_y: i64,
 ) {
     let title =
-        "RustyOS";
+        "RheniumOS";
 
     let title_scale =
         3usize;
@@ -145,175 +174,269 @@ fn draw_wordmark(
 
     draw::draw_string(
         width.saturating_sub(title_width) / 2,
-        (center_y + 168).max(0) as usize,
+        (center_y + 196).max(0) as usize,
         title,
         TITLE,
         title_scale,
     );
+}
 
-    let subtitle =
+fn draw_bar(
+    percent: u8,
+) {
+    let width =
+        buffer::width();
+
+    let height =
+        buffer::height();
+
+    let bar_width =
+        (width / 2).clamp(
+            220,
+            480,
+        );
+
+    let bar_height =
+        18usize;
+
+    let bar_x =
+        width.saturating_sub(bar_width) / 2;
+
+    let bar_y =
+        (height as i64 / 2
+            - height as i64 / 8
+            + 258)
+            .max(0) as usize;
+
+    // Track and frame.
+    draw::draw_rect(
+        bar_x,
+        bar_y,
+        bar_width,
+        bar_height,
+        BAR_TRACK,
+    );
+
+    draw::draw_border(
+        bar_x,
+        bar_y,
+        bar_width,
+        bar_height,
+        ACCENT_DIM,
+    );
+
+    // Segmented fill: a solid run of ReactOS blue with track-coloured
+    // notches cut through it, which reads as a row of blocks.
+    let inner_width =
+        bar_width.saturating_sub(2);
+
+    let filled =
+        inner_width * percent as usize / 100;
+
+    if filled > 0 {
+        draw::draw_rect(
+            bar_x + 1,
+            bar_y + 1,
+            filled,
+            bar_height - 2,
+            BAR_FILL,
+        );
+
+        let mut notch =
+            bar_x + 1 + 12;
+
+        while notch < bar_x + 1 + filled {
+            draw::draw_rect(
+                notch,
+                bar_y + 1,
+                4,
+                bar_height - 2,
+                BAR_TRACK,
+            );
+
+            notch += 16;
+        }
+    }
+
+    // Status line: "starting up..." on the left, progress on the right.
+    // The line is cleared first, because the cached splash already holds
+    // the previous percentage.
+    draw::draw_rect(
+        bar_x,
+        bar_y + bar_height,
+        bar_width,
+        24,
+        BACKGROUND,
+    );
+
+    let status =
         "starting up...";
 
-    let subtitle_width =
+    draw::draw_string(
+        bar_x,
+        bar_y + bar_height + 10,
+        status,
+        MUTED,
+        1,
+    );
+
+    let percent_text =
+        percent_text(
+            percent,
+        );
+
+    let percent_width =
         draw::text_width(
-            subtitle,
+            &percent_text,
             1,
         );
 
     draw::draw_string(
-        width.saturating_sub(subtitle_width) / 2,
-        (center_y + 228).max(0) as usize,
-        subtitle,
+        bar_x + bar_width - percent_width,
+        bar_y + bar_height + 10,
+        &percent_text,
         MUTED,
         1,
     );
 }
 
+fn percent_text(
+    percent: u8,
+) -> alloc::string::String {
+    use alloc::format;
+
+    format!(
+        "{}%",
+        percent,
+    )
+}
+
 // ============================================================
-// Crab
+// Atom mark
 // ============================================================
 
-fn draw_crab(
+/// Cosine and sine of every 15 degrees, scaled by 1000.
+const COS: [i64; 24] = [
+    1000, 966, 866, 707, 500, 259, 0, -259, -500, -707, -866, -966, -1000, -966, -866, -707,
+    -500, -259, 0, 259, 500, 707, 866, 966,
+];
+
+const SIN: [i64; 24] = [
+    0, 259, 500, 707, 866, 966, 1000, 966, 866, 707, 500, 259, 0, -259, -500, -707, -866, -966,
+    -1000, -966, -866, -707, -500, -259,
+];
+
+/// Draw the three-orbit atom mark.
+fn draw_logo(
     cx: i64,
     cy: i64,
 ) {
-    // --------------------------------------------------------
-    // Legs: three per side, angled away from the shell.
-    // --------------------------------------------------------
+    const ORBIT_A: i64 = 178;
+    const ORBIT_B: i64 = 56;
 
-    for leg in 0..3 {
-        let spread =
-            leg * 16;
+    // 0, 60 and 120 degrees.
+    for (ring, angle) in [0usize, 4, 8].into_iter().enumerate() {
+        let (start_x, start_y) =
+            orbit_point(
+                cx,
+                cy,
+                ORBIT_A,
+                ORBIT_B,
+                angle,
+                0,
+            );
 
-        dot_line(
-            cx - 58,
-            cy + 52,
-            cx - 108,
-            cy + 82 + spread,
-            12,
-            8,
-            SHELL_DARK,
-        );
+        let mut previous =
+            (start_x, start_y);
 
-        dot_line(
-            cx + 58,
-            cy + 52,
-            cx + 108,
-            cy + 82 + spread,
-            12,
-            8,
-            SHELL_DARK,
+        for step in 1..=24 {
+            let point =
+                orbit_point(
+                    cx,
+                    cy,
+                    ORBIT_A,
+                    ORBIT_B,
+                    angle,
+                    step % 24,
+                );
+
+            dot_line(
+                previous.0,
+                previous.1,
+                point.0,
+                point.1,
+                3,
+                3,
+                ACCENT,
+            );
+
+            previous = point;
+        }
+
+        // One electron per orbit, parked at a different phase so the
+        // mark does not look rotationally symmetric.
+        let electron_phase =
+            [2usize, 10, 16][ring];
+
+        let (electron_x, electron_y) =
+            orbit_point(
+                cx,
+                cy,
+                ORBIT_A,
+                ORBIT_B,
+                angle,
+                electron_phase,
+            );
+
+        fill_circle(
+            electron_x,
+            electron_y,
+            11,
+            ACCENT_LIGHT,
         );
     }
 
-    // --------------------------------------------------------
-    // Claws and arms.
-    // --------------------------------------------------------
-
-    for side in [-1i64, 1] {
-        // Arm out of the shell.
-        dot_line(
-            cx + side * 70,
-            cy + 2,
-            cx + side * 112,
-            cy - 20,
-            16,
-            14,
-            SHELL,
-        );
-
-        // Claw body, then a bite out of it so the pincer opens up
-        // and away from the shell. The bite uses the flat backdrop
-        // colour, which is why the boot background is a solid fill.
-        fill_circle(
-            cx + side * 128,
-            cy - 52,
-            42,
-            SHELL,
-        );
-
-        fill_circle(
-            cx + side * 142,
-            cy - 78,
-            26,
-            BACKGROUND,
-        );
-    }
-
-    // --------------------------------------------------------
-    // Shell: a wide dome made of three overlapping circles.
-    // --------------------------------------------------------
-
+    // Nucleus on top of the orbit crossings.
     fill_circle(
         cx,
-        cy + 10,
-        74,
-        SHELL,
+        cy,
+        30,
+        ACCENT,
     );
 
     fill_circle(
-        cx - 54,
-        cy + 24,
-        54,
-        SHELL,
+        cx - 9,
+        cy - 10,
+        12,
+        ACCENT_LIGHT,
     );
+}
 
-    fill_circle(
-        cx + 54,
-        cy + 24,
-        54,
-        SHELL,
-    );
+/// A point on an ellipse rotated by `angle` (an index into COS/SIN).
+fn orbit_point(
+    cx: i64,
+    cy: i64,
+    semi_major: i64,
+    semi_minor: i64,
+    angle: usize,
+    phase: usize,
+) -> (i64, i64) {
+    let u =
+        semi_major * COS[phase] / 1000;
 
-    // --------------------------------------------------------
-    // Eyes: white, with a pupil, a glint and a lit brow.
-    // --------------------------------------------------------
+    let v =
+        semi_minor * SIN[phase] / 1000;
 
-    for side in [-1i64, 1] {
-        fill_circle(
-            cx + side * 32,
-            cy - 24,
-            24,
-            EYE,
-        );
+    let cos =
+        COS[angle];
 
-        fill_circle(
-            cx + side * 32,
-            cy - 21,
-            11,
-            PUPIL,
-        );
+    let sin =
+        SIN[angle];
 
-        fill_circle(
-            cx + side * 32 + 4,
-            cy - 25,
-            4,
-            EYE,
-        );
-    }
-
-    // --------------------------------------------------------
-    // Antennae with little tips.
-    // --------------------------------------------------------
-
-    for side in [-1i64, 1] {
-        dot_line(
-            cx + side * 40,
-            cy - 40,
-            cx + side * 58,
-            cy - 82,
-            5,
-            4,
-            SHELL_DARK,
-        );
-
-        fill_circle(
-            cx + side * 58,
-            cy - 84,
-            7,
-            SHELL_LIGHT,
-        );
-    }
+    (
+        cx + (u * cos - v * sin) / 1000,
+        cy + (u * sin + v * cos) / 1000,
+    )
 }
 
 // ============================================================

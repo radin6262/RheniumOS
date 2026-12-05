@@ -1,10 +1,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 // ============================================================
-// RustyOS USB Installer
+// RheniumOS USB Installer
 // ============================================================
 //
-// A graphical front end for building and flashing RustyOS:
+// A graphical front end for building and flashing RheniumOS:
 //
 //     1. build the UEFI image (cargo build, which runs build.rs and
 //        packs files/ into the FAT volume)
@@ -94,7 +94,7 @@ fn main() -> eframe::Result<()> {
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("RustyOS USB Installer")
+            .with_title("RheniumOS USB Installer")
             .with_inner_size([1000.0, 720.0])
             .with_min_inner_size([860.0, 560.0]),
 
@@ -102,7 +102,7 @@ fn main() -> eframe::Result<()> {
     };
 
     eframe::run_native(
-        "RustyOS USB Installer",
+        "RheniumOS USB Installer",
         options,
         Box::new(|creation| Ok(Box::new(App::new(creation)))),
     )
@@ -504,7 +504,7 @@ impl App {
 
     fn add_external_file(&mut self) {
         let Some(source) = rfd::FileDialog::new()
-            .set_title("Add a file to the RustyOS volume")
+            .set_title("Add a file to the RheniumOS volume")
             .pick_file()
         else {
             return;
@@ -577,7 +577,7 @@ impl App {
         ui.horizontal(|ui| {
             ui.add_space(8.0);
 
-            ui.label(RichText::new("RustyOS").size(20.0).strong().color(ACCENT));
+            ui.label(RichText::new("RheniumOS").size(20.0).strong().color(ACCENT));
 
             ui.label(RichText::new("USB Installer").size(20.0).strong());
 
@@ -1271,8 +1271,8 @@ impl App {
         };
 
         let Some(destination) = rfd::FileDialog::new()
-            .set_title("Save the RustyOS image")
-            .set_file_name("rusty-usb.img")
+            .set_title("Save the RheniumOS image")
+            .set_file_name("rhenium-usb.img")
             .add_filter("Disk image", &["img", "raw", "bin"])
             .save_file()
         else {
@@ -1409,7 +1409,7 @@ fn age(modified: SystemTime) -> String {
 // ============================================================
 
 fn print_help() {
-    println!("RustyOS USB Installer");
+    println!("RheniumOS USB Installer");
     println!();
     println!("  makeusb               open the graphical installer");
     println!("  makeusb --list        list physical drives");
