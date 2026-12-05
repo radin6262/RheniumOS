@@ -34,8 +34,14 @@ pub static NOTEPAD_ELF: &[u8] =
 pub static TETRIS_ELF: &[u8] =
     include_bytes!("../../user/tetris/Tetris");
 
+pub static PICTURES_ELF: &[u8] =
+    include_bytes!("../../user/pictures/Pictures");
+
+pub static CONTROL_PANEL_ELF: &[u8] =
+    include_bytes!("../../user/control/ControlPanel");
+
 #[unsafe(no_mangle)]
-pub extern "C" fn rusty_desktop_idle() -> ! {
+pub extern "C" fn rhenium_desktop_idle() -> ! {
     crate::serial::write_str("DESKTOP: idle\n");
 
     // The syscall halt path arrives with interrupts disabled.
@@ -100,6 +106,14 @@ pub extern "C" fn rusty_desktop_idle() -> ! {
 
                     crate::wm::compositor::LaunchRequest::Tetris => {
                         ("DESKTOP: launching tetris\n", TETRIS_ELF)
+                    }
+
+                    crate::wm::compositor::LaunchRequest::Pictures => {
+                        ("DESKTOP: launching pictures\n", PICTURES_ELF)
+                    }
+
+                    crate::wm::compositor::LaunchRequest::ControlPanel => {
+                        ("DESKTOP: launching control panel\n", CONTROL_PANEL_ELF)
                     }
                 };
 

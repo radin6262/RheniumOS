@@ -217,7 +217,7 @@ fn draw_launcher(
     graphics::draw_string(
         panel_x + 16,
         panel_y + 55,
-        "RUSTY OS",
+        "RHENIUM OS",
         graphics::Color::WHITE,
         2,
     );

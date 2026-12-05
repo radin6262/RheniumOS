@@ -21,7 +21,7 @@ fn main() {
 
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR was not set"));
 
-    let uefi_image = out_dir.join("rusty-uefi.img");
+    let uefi_image = out_dir.join("rhenium-uefi.img");
 
     // Regenerate the volume whenever files/ changes, and when files are added
     // or removed.
@@ -36,7 +36,7 @@ fn main() {
     boot.create_disk_image(&uefi_image)
         .expect("failed to create UEFI disk image");
 
-    println!("cargo:rustc-env=RUSTY_UEFI_IMAGE={}", uefi_image.display());
+    println!("cargo:rustc-env=RHENIUM_UEFI_IMAGE={}", uefi_image.display());
 }
 
 // ============================================================
@@ -56,7 +56,7 @@ fn build_files_volume(manifest_dir: &Path, out_dir: &Path) -> Option<PathBuf> {
         return None;
     }
 
-    let image = out_dir.join("rusty-files.img");
+    let image = out_dir.join("rhenium-files.img");
 
     let content_bytes = directory_size(&source).unwrap_or(0);
 

@@ -1,5 +1,5 @@
 // ============================================================
-// RustyOS File Explorer
+// RheniumOS File Explorer
 // ============================================================
 //
 // A Ring 3 application that browses the FAT volume the kernel
@@ -35,7 +35,7 @@ use core::cell::UnsafeCell;
 use core::panic::PanicInfo;
 use core::sync::atomic::{AtomicI32, Ordering};
 
-use rusty_sdk::{
+use rhenium_sdk::{
     syscalls,
     ui::{
         Color,
@@ -1427,12 +1427,16 @@ pub extern "C" fn _start() -> ! {
         );
 
     if window.id() == 0 {
-        syscalls::stdout(
-            "Failed to create RustyOS file explorer window!\n",
+        syscalls::stderr(
+            "Failed to create RheniumOS file explorer window!\n",
         );
 
         syscalls::exit(1);
     }
+
+    syscalls::stdout(
+        "RheniumOS: File Explorer started\n",
+    );
 
     window.set_title(
         "File Explorer",

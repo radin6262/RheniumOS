@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 //
-// RustyOS desktop test.
+// RheniumOS desktop test.
 //
 // Boots the freshly built UEFI image headlessly in QEMU and checks the
 // desktop end to end:
@@ -111,7 +111,7 @@ const START_MENU_WIDTH = 190;
 const START_MENU_SIDEBAR_WIDTH = 24;
 const START_MENU_PADDING = 5;
 const START_MENU_ITEM_HEIGHT = 34;
-const START_MENU_HEIGHT = START_MENU_PADDING * 2 + START_MENU_ITEM_HEIGHT * 4;
+const START_MENU_HEIGHT = START_MENU_PADDING * 2 + START_MENU_ITEM_HEIGHT * 6;
 
 
 // Where the first typed character is drawn by the terminal:
@@ -162,7 +162,7 @@ function findImage() {
                 if (depth < 4) {
                     collect(full, depth + 1);
                 }
-            } else if (entry.name === 'rusty-uefi.img') {
+            } else if (entry.name === 'rhenium-uefi.img') {
                 candidates.push(full);
             }
         }
@@ -171,7 +171,7 @@ function findImage() {
     collect(buildDir, 0);
 
     if (candidates.length === 0) {
-        throw new Error('no rusty-uefi.img found; run cargo build first');
+        throw new Error('no rhenium-uefi.img found; run cargo build first');
     }
 
     candidates.sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs);
@@ -455,7 +455,7 @@ async function main() {
     fs.mkdirSync(OUT_DIR, { recursive: true });
     fs.writeFileSync(SERIAL_LOG, '');
 
-    console.log('RustyOS desktop test');
+    console.log('RheniumOS desktop test');
     console.log(`  image:  ${image}`);
     console.log(`  serial: ${SERIAL_LOG}`);
     console.log('');
@@ -570,38 +570,59 @@ async function main() {
         qmp = await Qmp.connect(QMP_PORT);
 
         // ----------------------------------------------------
-        // Boot screen: the Rust crab splash is presented before the
+        // Boot screen: the RheniumOS atom splash is presented before the
         // desktop and stays up while the window manager, PS/2 and
         // USB come online.
         // ----------------------------------------------------
 
-        const crabFrame = await pollFrame(
+        const atomFrame = await pollFrame(
             qmp,
             'boot.ppm',
             (frame) =>
                 countPixels(
                     frame,
                     { x: 0, y: 0, width: frame.width, height: frame.height },
-                    (pixel) => closeTo(pixel, [0xc4, 0x52, 0x1f], 24),
+                    (pixel) => closeTo(pixel, [0x3b, 0x8f, 0xd4], 24),
                 ) > 4_000,
             20_000,
         );
 
         check(
-            'boot screen shows the Rust crab',
-            crabFrame.matched,
-            crabFrame.matched
-                ? 'crab pixels are on the boot splash'
-                : 'no crab splash appeared before the desktop',
+            'boot screen shows the RheniumOS atom mark',
+            atomFrame.matched,
+            atomFrame.matched
+                ? 'atom pixels are on the boot splash'
+                : 'no atom splash appeared before the desktop',
         );
 
-        if (crabFrame.matched) {
-            writePng(path.join(OUT_DIR, 'screen-boot.png'), crabFrame.image);
+        if (atomFrame.matched) {
+            writePng(path.join(OUT_DIR, 'screen-boot.png'), atomFrame.image);
         }
 
+        const barPixels = atomFrame.matched
+            ? countPixels(
+                atomFrame.image,
+                { x: 0, y: 0, width: atomFrame.image.width, height: atomFrame.image.height },
+                (pixel) => closeTo(pixel, [0x4e, 0xa6, 0xe0], 8),
+            )
+            : 0;
+
+        check(
+            'boot screen shows the startup progress bar',
+            barPixels > 200,
+            barPixels > 200
+                ? `${barPixels} filled progress-bar pixels on the boot splash`
+                : 'no progress bar fill appeared on the boot splash',
+        );
+
+        // Wait for a fully composited frame: window content, desktop
+        // wallpaper and taskbar together. A screendump taken while the
+        // compositor is copying can catch a half-painted desktop.
         const windowDrawn = (frame) =>
             sameColor(frame.pixel(WINDOW_X + 10, WINDOW_Y + 10), COLOR_BLACK) &&
-            sameColor(frame.pixel(WINDOW_X + 100, WINDOW_Y + 40), COLOR_BLACK);
+            sameColor(frame.pixel(WINDOW_X + 100, WINDOW_Y + 40), COLOR_BLACK) &&
+            sameColor(frame.pixel(5, 5), WIN98_TEAL) &&
+            closeTo(frame.pixel(frame.width - 10, frame.height - 5), WIN98_FACE, 4);
 
         const firstFrame = await pollFrame(qmp, 'before.ppm', windowDrawn, FRAME_TIMEOUT_MS);
 
@@ -1402,12 +1423,13 @@ async function main() {
 
         await sleep(300);
 
-        // Click the HelloWorld.txt row to preview it. DOCS/ is row one,
-        // Beta.txt row two, HelloWorld.txt row three.
+        // Click the HelloWorld.txt row to preview it. The directories
+        // come first (DOCS/, FONTS/, PICTURES/), then the files:
+        // Beta.txt, FONT.CFG, and HelloWorld.txt is row five.
         let previewLog = null;
 
         for (let attempt = 0; attempt < 3 && previewLog === null; attempt += 1) {
-            await moveTo(WINDOW_X + 120, WINDOW_Y + 106 + 22 * 2 + 10);
+            await moveTo(WINDOW_X + 120, WINDOW_Y + 106 + 22 * 5 + 10);
             await clickLeft();
 
             previewLog = await waitForSerial('SYS_FS_READ: HelloWorld.txt', 4_000);
@@ -1542,6 +1564,91 @@ async function main() {
         );
 
         // ----------------------------------------------------
+        // Saving: the Save button writes NOTES.TXT into the
+        // RAM volume with SYS_FS_WRITE.
+        // ----------------------------------------------------
+
+        // SAVE_X / SAVE_Y from user/notepad/src/main.rs: a 72x16
+        // button in the status bar, 8 pixels from the right edge.
+        const notepadSave = {
+            x: NOTEPAD_X + NOTEPAD_WIDTH - 72 - 8 + 36,
+            y: NOTEPAD_Y + NOTEPAD_HEIGHT - 22 + 3 + 8,
+        };
+
+        // A click can be lost while the app is redrawing, so retry a
+        // few times before giving up.
+        let notepadSaved = null;
+
+        for (let attempt = 0; attempt < 4 && !notepadSaved; attempt += 1) {
+            await moveTo(notepadSave.x, notepadSave.y);
+            await clickLeft();
+
+            notepadSaved = await waitForSerial('Notepad: saved NOTES.TXT', 3_000);
+        }
+
+        check(
+            'Notepad writes the page to the boot volume',
+            Boolean(notepadSaved) &&
+                /SYS_FS_WRITE: NOTES\.TXT bytes=0x0*[1-9a-f]/i.test(readSerial()),
+            notepadSaved?.match(/SYS_FS_WRITE:[^\n]*/i)?.[0] ??
+                'no SYS_FS_WRITE: NOTES.TXT in the serial log',
+        );
+
+        {
+            await sleep(600);
+
+            const savedFrame = await capture(qmp, 'notepad-saved.ppm');
+            writePng(path.join(OUT_DIR, 'screen-notepad-saved.png'), savedFrame);
+        }
+
+        // ----------------------------------------------------
+        // Reading back: close Notepad, open it again and check the
+        // saved page is loaded from the volume.
+        // ----------------------------------------------------
+
+        // A click can be lost while the compositor is redrawing, so the
+        // close and the reopen are both retried until they take.
+        let notepadClosed = { matched: false };
+
+        for (let attempt = 0; attempt < 3 && !notepadClosed.matched; attempt += 1) {
+            await moveTo(NOTEPAD_X + NOTEPAD_WIDTH - 13, NOTEPAD_Y - 11);
+            await clickLeft();
+
+            notepadClosed = await pollFrame(
+                qmp,
+                'notepad-closed.ppm',
+                (frame) => countPixels(frame, notepadStatus(0, 0), isStatusFace) < 1_000,
+                4_000,
+            );
+        }
+
+        let notepadReloaded = null;
+
+        for (let attempt = 0; attempt < 3 && !notepadReloaded; attempt += 1) {
+            await openStartMenu();
+            await moveTo(startMenuItemCenter(2).x, startMenuItemCenter(2).y);
+            await sleep(200);
+            await clickLeft();
+
+            notepadReloaded = await waitForSerial('Notepad: loaded NOTES.TXT', 4_000);
+        }
+
+        check(
+            'a saved page is loaded again when Notepad restarts',
+            Boolean(notepadReloaded),
+            notepadReloaded
+                ? 'the page came back from the volume'
+                : 'no Notepad: loaded NOTES.TXT after reopening the app',
+        );
+
+        await pollFrame(
+            qmp,
+            'notepad-reopened.ppm',
+            (frame) => countPixels(frame, notepadStatus(0, 0), isStatusFace) > 5_000,
+            10_000,
+        );
+
+        // ----------------------------------------------------
         // Dragging: a title bar press moves the window.
         // ----------------------------------------------------
 
@@ -1625,6 +1732,14 @@ async function main() {
             writePng(path.join(OUT_DIR, 'screen-tetris.png'), tetrisFrame.image);
         }
 
+        check(
+            'Tetris writes to stdout',
+            readSerial().includes('RheniumOS: Tetris started'),
+            readSerial().includes('RheniumOS: Tetris started')
+                ? 'the startup line reached the kernel log through SYS_WRITE'
+                : 'no write from Tetris appeared in the serial log',
+        );
+
         // The piece must move left on 'a' (arrows and A/D both work).
         await typeCharacter('a');
 
@@ -1646,6 +1761,323 @@ async function main() {
         if (movedFrame.matched) {
             writePng(path.join(OUT_DIR, 'screen-tetris-moved.png'), movedFrame.image);
         }
+
+        // ----------------------------------------------------
+        // High score: hard-drop pieces until the stack tops out,
+        // then check the game wrote the score to TETRIS.HI.
+        // ----------------------------------------------------
+
+        let tetrisSaved = null;
+
+        for (let attempt = 0; attempt < 90 && !tetrisSaved; attempt += 1) {
+            await typeCharacter('spc');
+            await sleep(80);
+
+            tetrisSaved =
+                readSerial().match(/Tetris: saved high score \d+ \(\d+ bytes\)/)?.[0] ?? null;
+        }
+
+        check(
+            'Tetris saves the high score to the boot volume',
+            Boolean(tetrisSaved) &&
+                /SYS_FS_WRITE: TETRIS\.HI bytes=0x0*[1-9a-f]/i.test(readSerial()),
+            tetrisSaved ?? 'the game over never wrote a high score',
+        );
+
+        // ----------------------------------------------------
+        // Pictures: the fifth Start menu entry. The window must show
+        // the PNG from the boot volume, decoded by the SDK.
+        // ----------------------------------------------------
+
+        // Content rect inset by the Pictures window margin, clear of
+        // the frame and the status line.
+        const PICTURES_WINDOW = { x: 306, y: 122, width: 408, height: 316 };
+
+        // Palettes of the two sample PNGs in files/PICTURES.
+        const PICTURE_COLORS = [
+            [0x3b, 0x8f, 0xd4],
+            [0x2e, 0x9e, 0x3c],
+            [0xf2, 0xc1, 0x0b],
+            [0xe0, 0x30, 0x2a],
+            [0xf2, 0xf5, 0xfa],
+        ];
+
+        const picturesVisible = (frame) =>
+            PICTURE_COLORS.filter(
+                (color) =>
+                    countPixels(frame, PICTURES_WINDOW, (pixel) => closeTo(pixel, color, 12)) >
+                    1_500,
+            ).length >= 2;
+
+        // A click can be lost while the compositor is redrawing, so the
+        // whole menu sequence is retried before the check fails.
+        let picturesFrame = { matched: false };
+
+        for (let attempt = 0; attempt < 3 && !picturesFrame.matched; attempt += 1) {
+            await openStartMenu();
+            await moveTo(startMenuItemCenter(4).x, startMenuItemCenter(4).y);
+            await sleep(200);
+            await clickLeft();
+
+            picturesFrame = await pollFrame(qmp, 'pictures.ppm', picturesVisible, 8_000);
+        }
+
+        check(
+            'Start menu opens Pictures with a decoded PNG',
+            picturesFrame.matched && readSerial().includes('LAUNCH: starting Pictures'),
+            picturesFrame.matched
+                ? 'the picture colours from the PNG are on screen'
+                : 'no decoded picture appeared after clicking the menu entry',
+        );
+
+        if (picturesFrame.matched) {
+            writePng(path.join(OUT_DIR, 'screen-pictures.png'), picturesFrame.image);
+        }
+
+        // The first picture is 900x700, far larger than the window:
+        // all three of its bands must be visible, which only happens
+        // when the viewer downscales instead of clipping.
+        const bands = picturesFrame.matched
+            ? PICTURE_COLORS.slice(0, 3).map((color) =>
+                countPixels(
+                    picturesFrame.image,
+                    PICTURES_WINDOW,
+                    (pixel) => closeTo(pixel, color, 12),
+                ),
+            )
+            : [0, 0, 0];
+
+        check(
+            'downscales a picture larger than the window',
+            bands.every((count) => count > 8_000),
+            bands.every((count) => count > 8_000)
+                ? `all three bands visible: ${bands.join(', ')} pixels`
+                : `bands on screen: ${bands.join(', ')}`,
+        );
+
+        // N cycles to the second picture in PICTURES/.
+        await typeCharacter('n');
+
+        const nextPicture = await pollFrame(
+            qmp,
+            'pictures-next.ppm',
+            (frame) =>
+                countPixels(frame, PICTURES_WINDOW, (pixel) => closeTo(pixel, [0xe0, 0x30, 0x2a], 12)) >
+                    1_500 &&
+                countPixels(frame, PICTURES_WINDOW, (pixel) => closeTo(pixel, [0xf2, 0xf5, 0xfa], 12)) >
+                    1_500,
+            6_000,
+        );
+
+        check(
+            'N shows the next picture',
+            nextPicture.matched,
+            nextPicture.matched
+                ? 'the viewer decoded the second palette PNG after the keypress'
+                : 'the picture did not change after pressing N',
+        );
+
+        // Walk backwards until the unsupported .bmp comes up: every
+        // key press shows the previous entry.
+        let unsupportedLog = null;
+
+        for (let attempt = 0; attempt < 6 && unsupportedLog === null; attempt += 1) {
+            await typeCharacter('p');
+
+            unsupportedLog = await waitForSerial(
+                'Pictures: only PNG pictures are supported',
+                1_500,
+            );
+        }
+
+        check(
+            'Pictures explains a format it cannot decode',
+            unsupportedLog !== null,
+            unsupportedLog !== null
+                ? 'the viewer reported the unsupported file instead of going blank'
+                : 'no unsupported-format message in the serial log',
+        );
+
+        if (unsupportedLog !== null) {
+            const unsupportedFrame = await pollFrame(
+                qmp,
+                'pictures-unsupported.ppm',
+                (frame) =>
+                    countPixels(
+                        frame,
+                        PICTURES_WINDOW,
+                        (pixel) => closeTo(pixel, [0x1a, 0x1d, 0x24], 6),
+                    ) > 60_000,
+                8_000,
+            );
+
+            if (unsupportedFrame.matched) {
+                writePng(
+                    path.join(OUT_DIR, 'screen-pictures-unsupported.png'),
+                    unsupportedFrame.image,
+                );
+            }
+        }
+
+        // ----------------------------------------------------
+        // Control Panel: the last Start menu entry. It lists the
+        // fonts stored on the boot volume and saves the selection.
+        // ----------------------------------------------------
+
+        const menuPanel = {
+            x: 3,
+            y: startMenuY,
+            width: START_MENU_WIDTH,
+            height: START_MENU_HEIGHT,
+        };
+
+        const menuVisible = async () => {
+            const frame = await capture(qmp, 'control-menu.ppm');
+
+            return (
+                countPixels(
+                    frame,
+                    menuPanel,
+                    (pixel) => closeTo(pixel, WIN98_FACE, 12),
+                ) > 4_000
+            );
+        };
+
+        let controlLog = null;
+
+        for (let attempt = 0; attempt < 8 && controlLog === null; attempt += 1) {
+            // Clicks can be dropped while compositing, so never toggle
+            // blindly: reopen only when the menu is really closed.
+            if (!(await menuVisible())) {
+                await moveTo(startButtonCenter.x, startButtonCenter.y);
+                await clickLeft();
+                await sleep(700);
+            }
+
+            if (!(await menuVisible())) {
+                continue;
+            }
+
+            await moveTo(startMenuItemCenter(5).x, startMenuItemCenter(5).y);
+            await sleep(300);
+            await clickLeft();
+
+            controlLog = await waitForSerial('RheniumOS: Control Panel started', 5_000);
+        }
+
+        check(
+            'Start menu opens the Control Panel',
+            controlLog !== null,
+            controlLog !== null
+                ? 'the Control Panel process started from the Start menu'
+                : 'no Control Panel startup line in the serial log',
+        );
+
+        const CONTROL_WINDOW = { x: 340, y: 150, width: 560, height: 400 };
+
+        const CONTROL_HEADER = { x: 340, y: 150, width: 560, height: 64 };
+
+        // The panel opens on its home page; the font list lives
+        // behind the Fonts button.
+        const controlHome = await pollFrame(
+            qmp,
+            'control-home.ppm',
+            (frame) =>
+                countPixels(
+                    frame,
+                    CONTROL_HEADER,
+                    (pixel) => closeTo(pixel, [0x24, 0x36, 0x5a], 8),
+                ) > 20_000 &&
+                countPixels(
+                    frame,
+                    { x: 372, y: 288, width: 140, height: 44 },
+                    (pixel) => brightness(pixel) > 180,
+                ) > 60,
+            10_000,
+        );
+
+        check(
+            'Control Panel opens on its home page',
+            controlHome.matched,
+            controlHome.matched
+                ? 'the panel header and Fonts button are on screen'
+                : 'no Control Panel header or Fonts button on screen',
+        );
+
+        if (controlHome.matched) {
+            writePng(
+                path.join(OUT_DIR, 'screen-control-home.png'),
+                controlHome.image,
+            );
+        }
+
+        // FONTS button at window-local (16, 118, 240, 104).
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+            await moveTo(340 + 136, 150 + 170);
+            await clickLeft();
+            await sleep(200);
+
+            const probe = await capture(qmp, 'control-probe.ppm');
+
+            if (
+                countPixels(
+                    probe,
+                    { x: 356, y: 228, width: 520, height: 18 },
+                    (pixel) => brightness(pixel) > 180,
+                ) > 60
+            ) {
+                break;
+            }
+        }
+
+        const controlFrame = await pollFrame(
+            qmp,
+            'control-panel.ppm',
+            (frame) =>
+                countPixels(
+                    frame,
+                    CONTROL_HEADER,
+                    (pixel) => closeTo(pixel, [0x24, 0x36, 0x5a], 8),
+                ) > 20_000 &&
+                countPixels(
+                    frame,
+                    { x: 356, y: 228, width: 520, height: 18 },
+                    (pixel) => brightness(pixel) > 180,
+                ) > 60,
+            10_000,
+        );
+
+        check(
+            'Control Panel draws its font list in userspace',
+            controlFrame.matched,
+            controlFrame.matched
+                ? 'the panel header and font row are on screen'
+                : 'no Control Panel header or font label on screen',
+        );
+
+        if (controlFrame.matched) {
+            writePng(
+                path.join(OUT_DIR, 'screen-control-panel.png'),
+                controlFrame.image,
+            );
+        }
+
+        // The first font row writes FONT.CFG and reloads the face.
+        let fontLog = null;
+
+        for (let attempt = 0; attempt < 3 && fontLog === null; attempt += 1) {
+            await moveTo(340 + 200, 150 + 78 + 13);
+            await clickLeft();
+
+            fontLog = await waitForSerial('Control Panel: font selected', 4_000);
+        }
+
+        check(
+            'Control Panel saves the selected font',
+            fontLog !== null &&
+                /SYS_FS_WRITE: FONT\.CFG bytes=0x0*[1-9a-f]/i.test(readSerial()),
+            fontLog ?? 'no font selection after clicking a font row',
+        );
     } finally {
         if (qmp) {
             qmp.close();

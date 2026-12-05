@@ -128,7 +128,7 @@ pub fn init() -> Selectors {
                 KERNEL_STACK_SIZE,
             )
             .expect(
-                "Rusty: kernel stack address overflow",
+                "Rhenium: kernel stack address overflow",
             );
 
     // --------------------------------------------------------
@@ -296,18 +296,18 @@ pub fn init() -> Selectors {
     assert_eq!(
         user_code.rpl(),
         PrivilegeLevel::Ring3,
-        "Rusty: user code selector is not Ring 3",
+        "Rhenium: user code selector is not Ring 3",
     );
 
     assert_eq!(
         user_data.rpl(),
         PrivilegeLevel::Ring3,
-        "Rusty: user data selector is not Ring 3",
+        "Rhenium: user data selector is not Ring 3",
     );
 
     assert!(
         kernel_stack_top != 0,
-        "Rusty: invalid kernel stack",
+        "Rhenium: invalid kernel stack",
     );
 
     // ========================================================

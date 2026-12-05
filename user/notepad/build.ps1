@@ -4,7 +4,7 @@ $AppDir = $PSScriptRoot
 $TargetDir = Join-Path $AppDir "target"
 
 Write-Host "========================================"
-Write-Host " Building RustyOS Notepad"
+Write-Host " Building RheniumOS Notepad"
 Write-Host "========================================"
 
 # ============================================================

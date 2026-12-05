@@ -57,7 +57,7 @@ pub fn init(
                     info.bytes_per_pixel,
                 ))
             .expect(
-                "Rusty: framebuffer size overflow",
+                "Rhenium: framebuffer size overflow",
             );
 
     let frame =
@@ -160,7 +160,7 @@ pub(crate) unsafe fn frame_ptr()
         (*STORAGE.state.get())
             .as_mut()
             .expect(
-                "Rusty: graphics not initialized",
+                "Rhenium: graphics not initialized",
             )
             .frame
             .as_mut_ptr()
@@ -174,7 +174,7 @@ pub(crate) unsafe fn frame_len()
         (*STORAGE.state.get())
             .as_ref()
             .expect(
-                "Rusty: graphics not initialized",
+                "Rhenium: graphics not initialized",
             )
             .frame
             .len()
@@ -188,7 +188,7 @@ pub(crate) unsafe fn base_ptr()
         (*STORAGE.state.get())
             .as_mut()
             .expect(
-                "Rusty: graphics not initialized",
+                "Rhenium: graphics not initialized",
             )
             .base
             .as_mut_ptr()
@@ -202,7 +202,7 @@ pub(crate) unsafe fn base_len()
         (*STORAGE.state.get())
             .as_ref()
             .expect(
-                "Rusty: graphics not initialized",
+                "Rhenium: graphics not initialized",
             )
             .base
             .len()
@@ -221,7 +221,7 @@ pub unsafe fn base_mut()
             (*STORAGE.state.get())
                 .as_mut()
                 .expect(
-                    "Rusty: graphics not initialized",
+                    "Rhenium: graphics not initialized",
                 );
 
         core::slice::from_raw_parts_mut(

@@ -4,6 +4,13 @@ use crate::graphics::Color;
 use crate::{cpu, graphics, input, interrupts, memory, serial, wm};
 use bootloader_api::BootInfo;
 
+/// Step the boot splash progress bar.
+fn boot_progress(boot_info: &mut BootInfo, percent: u8) {
+    if let Some(framebuffer) = boot_info.framebuffer.as_mut() {
+        graphics::boot_progress(framebuffer, percent);
+    }
+}
+
 pub fn run_boot_sequence(boot_info: &'static mut BootInfo) {
     // ========================================================
     // Memory
@@ -16,7 +23,7 @@ pub fn run_boot_sequence(boot_info: &'static mut BootInfo) {
     // ========================================================
 
     serial::init();
-    serial::write_str("Rusty kernel started\n");
+    serial::write_str("Rhenium kernel started\n");
 
     // ========================================================
     // Filesystem
@@ -28,6 +35,7 @@ pub fn run_boot_sequence(boot_info: &'static mut BootInfo) {
         boot_info.ramdisk_addr.into_option(),
         boot_info.ramdisk_len,
     );
+
 
     // ========================================================
     // CPU / GDT / TSS
@@ -78,6 +86,8 @@ pub fn run_boot_sequence(boot_info: &'static mut BootInfo) {
 
     serial::write_str("Window Manager initialized\n");
 
+    boot_progress(boot_info, 35);
+
     // Disable or enable on screen debug logging
     // Warning: Running on screen debug logs requires a beefy computer to render all that text
 
@@ -89,6 +99,8 @@ pub fn run_boot_sequence(boot_info: &'static mut BootInfo) {
 
     crate::delay::init();
     serial::write_str("Delay system calibrated\n");
+
+    boot_progress(boot_info, 50);
 
     // The idle desktop sleeps in `hlt` and needs a periodic wake-up to poll
     // USB. Start the local APIC timer now that the TSC is calibrated; the
@@ -239,6 +251,8 @@ pub fn run_boot_sequence(boot_info: &'static mut BootInfo) {
 
     serial::write_str("BOOT: PS/2 input initialization complete\n");
 
+    boot_progress(boot_info, 70);
+
     // ========================================================
     // USB (xHCI) input
     // ========================================================
@@ -253,11 +267,15 @@ pub fn run_boot_sequence(boot_info: &'static mut BootInfo) {
 
     serial::write_str("BOOT: USB initialization complete\n");
 
+    boot_progress(boot_info, 88);
+
     serial::write_str("BOOT: init interrupts\n");
 
     crate::interrupts::enable();
 
     serial::write_str("BOOT: interrupts loaded\n");
+
+    boot_progress(boot_info, 100);
 
     // PS/2 input is interrupt driven: events queue up in crate::input and
     // are consumed by the compositor and the syscall layer.

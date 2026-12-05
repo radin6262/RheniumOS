@@ -341,6 +341,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 
 [[package]]
+name = "rhenium"
+version = "0.1.0"
+dependencies = [
+ "bootloader",
+ "fatfs 0.3.6 (registry+https://github.com/rust-lang/crates.io-index)",
+ "kernel",
+]
+
+[[package]]
 name = "rustc_version"
 version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -367,15 +376,6 @@ name = "rustversion"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
-
-[[package]]
-name = "rusty"
-version = "0.1.0"
-dependencies = [
- "bootloader",
- "fatfs 0.3.6 (registry+https://github.com/rust-lang/crates.io-index)",
- "kernel",
-]
 
 [[package]]
 name = "scopeguard"

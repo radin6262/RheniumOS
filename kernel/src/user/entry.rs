@@ -24,7 +24,7 @@ pub unsafe fn enter(
     selectors: Selectors,
 ) -> ! {
     // --------------------------------------------------------
-    // Disable interrupts until Rusty has a userspace IDT path.
+    // Disable interrupts until Rhenium has a userspace IDT path.
     // --------------------------------------------------------
 
     interrupts::disable();
@@ -50,13 +50,13 @@ pub unsafe fn enter(
     assert_eq!(
         selectors.user_code.rpl(),
         PrivilegeLevel::Ring3,
-        "Rusty: user code selector is not Ring 3",
+        "Rhenium: user code selector is not Ring 3",
     );
 
     assert_eq!(
         selectors.user_data.rpl(),
         PrivilegeLevel::Ring3,
-        "Rusty: user data selector is not Ring 3",
+        "Rhenium: user data selector is not Ring 3",
     );
 
     // --------------------------------------------------------

@@ -2,7 +2,7 @@
 name = "makeusb"
 version = "0.1.0"
 edition = "2021"
-description = "Graphical RustyOS USB installer"
+description = "Graphical RheniumOS USB installer"
 
 # Standalone: the OS workspace pins a no_std kernel and a bare-metal target.
 [workspace]

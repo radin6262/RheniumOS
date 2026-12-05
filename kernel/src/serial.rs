@@ -288,7 +288,7 @@ pub fn enable_screen_logging() {
         return;
     };
 
-    window.set_title("Rusty Serial Log");
+    window.set_title("Rhenium Serial Log");
 
     window.clear(0xFF101010);
 
@@ -302,7 +302,7 @@ pub fn enable_screen_logging() {
         *log_lock = Some(String::with_capacity(SCREEN_LOG_MAX));
 
         if let Some(log) = log_lock.as_mut() {
-            append_screen_log_bounded(log, "Rusty serial screen logging enabled\n");
+            append_screen_log_bounded(log, "Rhenium serial screen logging enabled\n");
         }
     }
 

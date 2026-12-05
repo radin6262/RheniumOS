@@ -4,7 +4,7 @@ $AppDir = $PSScriptRoot
 $TargetDir = Join-Path $AppDir "target"
 
 Write-Host "========================================"
-Write-Host " Building RustyOS Terminal"
+Write-Host " Building RheniumOS Terminal"
 Write-Host "========================================"
 
 # ============================================================

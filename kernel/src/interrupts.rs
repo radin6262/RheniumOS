@@ -189,12 +189,12 @@ unsafe fn init_local_apic() {
 
     // CPUID.01H:EDX[5] = MSR instruction support.
     if cpuid.edx & (1 << 5) == 0 {
-        panic!("Rusty: CPU does not advertise MSR instructions");
+        panic!("Rhenium: CPU does not advertise MSR instructions");
     }
 
     // CPUID.01H:EDX[9] = local APIC.
     if cpuid.edx & (1 << 9) == 0 {
-        panic!("Rusty: CPU does not advertise a local APIC");
+        panic!("Rhenium: CPU does not advertise a local APIC");
     }
 
     let mut apic_base_msr = unsafe { read_msr(IA32_APIC_BASE_MSR) };
@@ -227,7 +227,7 @@ unsafe fn init_local_apic() {
     } else {
         // xAPIC mode exposes the register file at IA32_APIC_BASE.
         if base == 0 {
-            panic!("Rusty: local APIC base is zero");
+            panic!("Rhenium: local APIC base is zero");
         }
 
         // Identity mapping is required because the CPU's xAPIC registers are
@@ -398,7 +398,7 @@ pub fn init() {
         pics.initialize();
 
         // initialize() restores the mask the firmware left behind, so the
-        // lines Rusty uses are programmed explicitly instead.
+        // lines Rhenium uses are programmed explicitly instead.
         pics.write_masks(MASTER_IRQ_MASK, SLAVE_IRQ_MASK);
     }
 

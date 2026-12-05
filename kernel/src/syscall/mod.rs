@@ -75,6 +75,17 @@ pub const SYS_WINDOW_ORIGIN: u64 = 203;
 // have no other source.
 pub const SYS_UPTIME: u64 = 204;
 
+// Creates or replaces a file in the mounted FAT volume.
+//
+// rdi, rsi = path, path length
+// rdx, rcx = data, data length
+// Returns the number of bytes written, or u64::MAX on error.
+//
+// The volume lives in the boot ramdisk, so the data is kept until
+// the machine is switched off and the image is regenerated on the
+// next build.
+pub const SYS_FS_WRITE: u64 = 205;
+
 /// Longest window title the compositor stores.
 const MAX_WINDOW_TITLE_LENGTH: usize = 64;
 
@@ -242,10 +253,10 @@ fn load_context(
 
 global_asm!(
     r#"
-    .global rusty_syscall_entry
-    .type rusty_syscall_entry, @function
+    .global rhenium_syscall_entry
+    .type rhenium_syscall_entry, @function
 
-rusty_syscall_entry:
+rhenium_syscall_entry:
     // --------------------------------------------------------
     // Save registers in reverse order.
     //
@@ -292,21 +303,21 @@ rusty_syscall_entry:
     //
     lea rsi, [r12 + 120]
 
-    call rusty_syscall_dispatch
+    call rhenium_syscall_dispatch
 
     // --------------------------------------------------------
     // A process was switched.
     // --------------------------------------------------------
 
     cmp rax, 0xFFFFFFFFFFFFFFFE
-    je rusty_syscall_switch
+    je rhenium_syscall_switch
 
     // --------------------------------------------------------
     // No process remains.
     // --------------------------------------------------------
 
     cmp rax, 0xFFFFFFFFFFFFFFFD
-    je rusty_syscall_halt
+    je rhenium_syscall_halt
 
     // --------------------------------------------------------
     // Normal syscall return.
@@ -341,7 +352,7 @@ rusty_syscall_entry:
     // and IRET frame with the next process's context.
     // --------------------------------------------------------
 
-rusty_syscall_switch:
+rhenium_syscall_switch:
     mov rsp, r12
 
     pop rax
@@ -366,22 +377,22 @@ rusty_syscall_switch:
     // No process remains.
     // --------------------------------------------------------
 
-rusty_syscall_halt:
+rhenium_syscall_halt:
     cli
 
     // No userspace process is left: hand control to the idle
     // desktop, which keeps input and compositing alive and can
     // relaunch Terminal from the Start button.
-    call rusty_desktop_idle
+    call rhenium_desktop_idle
 
-rusty_syscall_halt_loop:
+rhenium_syscall_halt_loop:
     hlt
-    jmp rusty_syscall_halt_loop
+    jmp rhenium_syscall_halt_loop
 "#
 );
 
 unsafe extern "C" {
-    fn rusty_syscall_entry();
+    fn rhenium_syscall_entry();
 }
 
 // ============================================================
@@ -389,7 +400,7 @@ unsafe extern "C" {
 // ============================================================
 
 #[unsafe(no_mangle)]
-extern "C" fn rusty_syscall_dispatch(
+extern "C" fn rhenium_syscall_dispatch(
     frame: *mut SyscallFrame,
     interrupt: *mut UserInterruptFrame,
 ) -> u64 {
@@ -488,6 +499,8 @@ extern "C" fn rusty_syscall_dispatch(
 
         SYS_FS_LIST_DIR => syscall_fs_list_dir(frame),
 
+        SYS_FS_WRITE => syscall_fs_write(frame),
+
         SYS_WINDOW_ORIGIN => syscall_window_origin(frame),
 
         SYS_UPTIME => crate::timer::ticks(),
@@ -569,7 +582,7 @@ fn syscall_yield(frame: &mut SyscallFrame, interrupt: &mut UserInterruptFrame) -
     // copy the entire framebuffer on every scheduler yield.
     //
     // Mouse movement is already handled by service_mouse()
-    // at the beginning of rusty_syscall_dispatch(), which uses
+    // at the beginning of rhenium_syscall_dispatch(), which uses
     // update_cursor_only().
     // --------------------------------------------------------
 
@@ -626,7 +639,25 @@ fn syscall_test(value: u64) -> u64 {
 
 // ============================================================
 // SYS_WRITE
+// fd  = rdi
+// buf = rsi
+// len = rdx
+//
+// Writes `len` bytes to a standard stream. The FAT volume is mounted
+// read-only, so both streams land in the kernel log (serial, and the
+// on-screen log window when screen logging is enabled):
+//
+//     fd 1  stdout, the normal program output
+//     fd 2  stderr, diagnostics
+//
+// Returns the number of bytes written, or u64::MAX on error.
 // ============================================================
+
+/// Normal program output.
+const STDOUT: u64 = 1;
+
+/// Diagnostic output.
+const STDERR: u64 = 2;
 
 fn syscall_write(frame: &SyscallFrame) -> u64 {
     let fd = frame.rdi;
@@ -639,7 +670,7 @@ fn syscall_write(frame: &SyscallFrame) -> u64 {
         Err(_) => return u64::MAX,
     };
 
-    if fd != 1 {
+    if fd != STDOUT && fd != STDERR {
         crate::serial::write_str("sys_write: unsupported file descriptor\n");
 
         return u64::MAX;
@@ -681,6 +712,14 @@ fn syscall_write(frame: &SyscallFrame) -> u64 {
 //   u64::MAX = error
 // ============================================================
 
+/// File descriptor for a non-blocking stdin poll.
+///
+/// `SYS_READ` on descriptor 0 sleeps the process until a key arrives, so
+/// an application that also watches the mouse (a Save button) has no
+/// chance to poll while it waits. Reading descriptor 3 instead returns 0
+/// immediately when there is no key.
+pub const STDIN_NONBLOCK: u64 = 3;
+
 fn syscall_read(frame: &mut SyscallFrame, interrupt: &mut UserInterruptFrame) -> u64 {
     let fd = frame.rdi;
     let address = frame.rsi;
@@ -696,7 +735,7 @@ fn syscall_read(frame: &mut SyscallFrame, interrupt: &mut UserInterruptFrame) ->
     // stdin
     // --------------------------------------------------------
 
-    if fd != 0 {
+    if fd != 0 && fd != STDIN_NONBLOCK {
         crate::serial::write_str("sys_read: unsupported file descriptor\n");
 
         return u64::MAX;
@@ -807,8 +846,18 @@ fn syscall_read(frame: &mut SyscallFrame, interrupt: &mut UserInterruptFrame) ->
     // --------------------------------------------------------
     // No keyboard input available.
     //
-    // Rewind RIP so that when this process is scheduled again,
-    // the same INT 0x80 SYS_READ instruction executes again.
+    // A non-blocking poll simply reports "nothing to read" and lets
+    // the caller get on with its work.
+    // --------------------------------------------------------
+
+    if fd == STDIN_NONBLOCK {
+        return 0;
+    }
+
+    // --------------------------------------------------------
+    // Blocking read: rewind RIP so that when this process is
+    // scheduled again, the same INT 0x80 SYS_READ instruction
+    // executes again.
     // --------------------------------------------------------
 
     let original_rip = interrupt.rip;
@@ -1684,6 +1733,86 @@ fn syscall_fs_list_dir(frame: &SyscallFrame) -> u64 {
 }
 
 // ============================================================
+// SYS_FS_WRITE (#205)
+// rdi = path pointer
+// rsi = path length
+// rdx = data pointer
+// rcx = data length
+// ============================================================
+//
+// Creates a file in the mounted volume, or replaces an existing one, with
+// the bytes userspace passes in. This is what lets an application keep
+// state across launches, such as a game's high score.
+//
+
+fn syscall_fs_write(frame: &SyscallFrame) -> u64 {
+    let path_address = frame.rdi;
+
+    let Ok(path_length) = usize::try_from(frame.rsi) else {
+        return u64::MAX;
+    };
+
+    let data_address = frame.rdx;
+
+    let Ok(data_length) = usize::try_from(frame.rcx) else {
+        return u64::MAX;
+    };
+
+    if path_length == 0
+        || path_length > crate::fs::MAX_PATH_LENGTH
+        || data_length > crate::fs::MAX_WRITE_LENGTH
+    {
+        return u64::MAX;
+    }
+
+    let level_4 = crate::memory::current_level_4_frame();
+
+    if !unsafe {
+        crate::memory::validate_user_range(level_4, path_address, path_length, false)
+    } || (data_length > 0
+        && !unsafe {
+            crate::memory::validate_user_range(level_4, data_address, data_length, false)
+        })
+    {
+        crate::serial::write_str("SYS_FS_WRITE: invalid user range\n");
+
+        return u64::MAX;
+    }
+
+    let path_bytes =
+        unsafe { core::slice::from_raw_parts(path_address as *const u8, path_length) };
+
+    let Ok(path) = core::str::from_utf8(path_bytes) else {
+        return u64::MAX;
+    };
+
+    let data = if data_length == 0 {
+        &[][..]
+    } else {
+        unsafe { core::slice::from_raw_parts(data_address as *const u8, data_length) }
+    };
+
+    crate::serial::write_str("SYS_FS_WRITE: ");
+    crate::serial::write_str(path);
+
+    match crate::fs::write_file(path, data) {
+        Ok(written) => {
+            crate::serial::write_str(" bytes=");
+            crate::serial::write_usize(written);
+            crate::serial::write_str("\n");
+
+            written as u64
+        }
+
+        Err(_) => {
+            crate::serial::write_str(" error\n");
+
+            u64::MAX
+        }
+    }
+}
+
+// ============================================================
 // Window shared buffer mapping
 // ============================================================
 //
@@ -1972,17 +2101,60 @@ fn syscall_click_rect(frame: &SyscallFrame) -> u64 {
 
     let height = frame.r10 as usize;
 
+    {
+        use core::sync::atomic::{AtomicU64, Ordering};
+
+        static SEEN: AtomicU64 = AtomicU64::new(0);
+
+        if width == 240
+            && height == 104
+            && SEEN.fetch_add(1, Ordering::Relaxed) < 6
+        {
+            crate::serial::write_str("CR entry pid=0x");
+
+            crate::serial::write_usize(frame.rax as usize);
+
+            crate::serial::write_str(" x=");
+
+            crate::serial::write_usize(x);
+
+            crate::serial::write_str(" y=");
+
+            crate::serial::write_usize(y);
+
+            crate::serial::write_str(" w=");
+
+            crate::serial::write_usize(width);
+
+            crate::serial::write_str(" h=");
+
+            crate::serial::write_usize(height);
+
+            crate::serial::write_str("\n");
+        }
+    }
+
     let mut wm_lock = crate::wm::WM.lock();
+
+    if width == 240
+        && height == 104
+    {
+        crate::serial::write_str("CR locked\n");
+    }
 
     let Some(ref mut compositor) = *wm_lock else {
         return 0;
     };
 
-    if compositor.sys_click_rect(x, y, width, height) {
-        1
-    } else {
-        0
+    let hit = compositor.sys_click_rect(x, y, width, height);
+
+    if width == 240
+        && height == 104
+    {
+        crate::serial::write_str("CR done\n");
     }
+
+    if hit { 1 } else { 0 }
 }
 
 // ============================================================
@@ -2196,7 +2368,7 @@ pub fn service_idle_input() {
 pub unsafe fn install(idt: &mut InterruptDescriptorTable) {
     unsafe {
         let entry =
-            idt[0x80].set_handler_addr(VirtAddr::from_ptr(rusty_syscall_entry as *const ()));
+            idt[0x80].set_handler_addr(VirtAddr::from_ptr(rhenium_syscall_entry as *const ()));
 
         entry.set_privilege_level(PrivilegeLevel::Ring3);
     }

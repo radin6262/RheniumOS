@@ -4,7 +4,7 @@
 use core::cell::UnsafeCell;
 use core::panic::PanicInfo;
 
-use rusty_sdk::{
+use rhenium_sdk::{
     syscalls,
     ui::{
         Color,
@@ -135,12 +135,16 @@ pub extern "C" fn _start() -> ! {
         );
 
     if window.id() == 0 {
-        syscalls::stdout(
-            "Failed to create RustyOS terminal window!\n",
+        syscalls::stderr(
+            "Failed to create RheniumOS terminal window!\n",
         );
 
         syscalls::exit(1);
     }
+
+    syscalls::stdout(
+        "RheniumOS: Terminal started\n",
+    );
 
     // --------------------------------------------------------
     // Window title, shown in the desktop chrome.
@@ -173,7 +177,7 @@ pub extern "C" fn _start() -> ! {
         &mut lines,
         &mut line_lengths,
         &mut line_count,
-        b"RustyOS Terminal",
+        b"RheniumOS Terminal",
     );
 
     add_line(

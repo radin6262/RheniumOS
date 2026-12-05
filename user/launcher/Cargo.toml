@@ -6,7 +6,7 @@ edition = "2024"
 [workspace]
 
 [dependencies]
-rusty-sdk = { path = "../../../RustySDK" }
+rhenium-sdk = { path = "../../../RustySDK" }
 
 [profile.dev]
 panic = "abort"

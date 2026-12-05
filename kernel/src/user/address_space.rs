@@ -63,6 +63,14 @@ pub const USER_CODE_ADDRESS: u64 =
 pub const USER_STACK_ADDRESS: u64 =
     0x0000_0060_0000_0000;
 
+/// Stack pages mapped for every process (16 KiB).
+///
+/// The decoder in the SDK and any recursive drawing helper need more
+/// than a single page, and the stack is the only place for locals
+/// that do not fit in .bss.
+pub const USER_STACK_PAGES: u64 =
+    4;
+
 // ============================================================
 // Shared window framebuffers
 // ============================================================
@@ -169,7 +177,7 @@ impl UserAddressSpace {
         let level_4_frame =
             memory::allocate_page_table_frame()
                 .expect(
-                    "Rusty: failed to allocate user PML4",
+                    "Rhenium: failed to allocate user PML4",
                 );
 
         crate::serial::write_str(
@@ -276,7 +284,7 @@ impl UserAddressSpace {
             );
 
             panic!(
-                "Rusty: user code mapping leaked from previous process",
+                "Rhenium: user code mapping leaked from previous process",
             );
         }
 
@@ -323,7 +331,7 @@ impl UserAddressSpace {
             );
 
             panic!(
-                "Rusty: user stack mapping leaked from previous process",
+                "Rhenium: user stack mapping leaked from previous process",
             );
         }
 
@@ -370,18 +378,18 @@ impl UserAddressSpace {
         assert_eq!(
             address & (PAGE_SIZE - 1),
             0,
-            "Rusty: user code must be page aligned",
+            "Rhenium: user code must be page aligned",
         );
 
         assert!(
             !code.is_empty(),
-            "Rusty: user code cannot be empty",
+            "Rhenium: user code cannot be empty",
         );
 
         assert!(
             code.len()
                 <= PAGE_SIZE as usize,
-            "Rusty: user code exceeds one page",
+            "Rhenium: user code exceeds one page",
         );
 
         crate::serial::write_str(
@@ -405,7 +413,7 @@ impl UserAddressSpace {
         let frame =
             memory::allocate_user_frame()
                 .expect(
-                    "Rusty: failed to allocate user code frame",
+                    "Rhenium: failed to allocate user code frame",
                 );
 
         crate::serial::write_str(
@@ -463,7 +471,7 @@ impl UserAddressSpace {
                     &mut frame_allocator,
                 )
                 .expect(
-                    "Rusty: failed to map user code page",
+                    "Rhenium: failed to map user code page",
                 )
                 .flush();
         }
@@ -526,7 +534,7 @@ impl UserAddressSpace {
                     );
 
                     panic!(
-                        "Rusty: user code mapped to wrong frame",
+                        "Rhenium: user code mapped to wrong frame",
                     );
                 }
             }
@@ -537,7 +545,7 @@ impl UserAddressSpace {
                 );
 
                 panic!(
-                    "Rusty: user code mapping disappeared",
+                    "Rhenium: user code mapping disappeared",
                 );
             }
         }
@@ -554,7 +562,7 @@ impl UserAddressSpace {
         assert_eq!(
             address & (PAGE_SIZE - 1),
             0,
-            "Rusty: user stack must be page aligned",
+            "Rhenium: user stack must be page aligned",
         );
 
         crate::serial::write_str(
@@ -566,82 +574,16 @@ impl UserAddressSpace {
         );
 
         crate::serial::write_str(
-            "\n",
+            " pages=",
         );
 
-        let virtual_address =
-            VirtAddr::new(
-                address,
-            );
-
-        let page =
-            Page::<Size4KiB>
-            ::containing_address(
-                virtual_address,
-            );
-
-        // ----------------------------------------------------
-        // A fresh process MUST NOT inherit a stack mapping.
-        // ----------------------------------------------------
-
-        if let Some(existing) =
-            self.mapper.translate_addr(
-                virtual_address,
-            )
-        {
-            crate::serial::write_str(
-                "USER STACK: ERROR INHERITED MAPPING PA=",
-            );
-
-            crate::serial::write_hex(
-                existing.as_u64(),
-            );
-
-            crate::serial::write_str(
-                "\n",
-            );
-
-            panic!(
-                "Rusty: user stack leaked from previous process",
-            );
-        }
-
-        // ----------------------------------------------------
-        // Allocate completely fresh physical stack frame.
-        // ----------------------------------------------------
-
-        let frame =
-            memory::allocate_user_frame()
-                .expect(
-                    "Rusty: failed to allocate user stack frame",
-                );
-
-        crate::serial::write_str(
-            "USER STACK: NEW PA=",
-        );
-
-        crate::serial::write_hex(
-            frame
-                .start_address()
-                .as_u64(),
+        crate::serial::write_usize(
+            USER_STACK_PAGES as usize,
         );
 
         crate::serial::write_str(
             "\n",
         );
-
-        memory::zero_frame(
-            frame,
-        );
-
-        // ----------------------------------------------------
-        // Stack:
-        //
-        // PRESENT
-        // WRITABLE
-        // USER
-        // NX
-        // ----------------------------------------------------
 
         let flags =
             PageTableFlags::PRESENT
@@ -649,78 +591,142 @@ impl UserAddressSpace {
                 | PageTableFlags::USER_ACCESSIBLE
                 | PageTableFlags::NO_EXECUTE;
 
-        let mut frame_allocator =
-            UserPageTableAllocator;
+        for index in 0..USER_STACK_PAGES {
+            let virtual_address =
+                VirtAddr::new(
+                    address + index * PAGE_SIZE,
+                );
 
-        unsafe {
-            self.mapper
-                .map_to(
-                    page,
-                    frame,
-                    flags,
-                    &mut frame_allocator,
+            let page =
+                Page::<Size4KiB>
+                ::containing_address(
+                    virtual_address,
+                );
+
+            // ----------------------------------------------------
+            // A fresh process MUST NOT inherit a stack mapping.
+            // ----------------------------------------------------
+
+            if let Some(existing) =
+                self.mapper.translate_addr(
+                    virtual_address,
                 )
-                .expect(
-                    "Rusty: failed to map user stack page",
-                )
-                .flush();
-        }
+            {
+                crate::serial::write_str(
+                    "USER STACK: ERROR INHERITED MAPPING PA=",
+                );
 
-        // ----------------------------------------------------
-        // Verify exact physical frame.
-        // ----------------------------------------------------
+                crate::serial::write_hex(
+                    existing.as_u64(),
+                );
 
-        match self.mapper.translate_addr(
-            virtual_address,
-        ) {
-            Some(actual) => {
-                let expected =
-                    frame
-                        .start_address()
-                        .as_u64();
+                crate::serial::write_str(
+                    "\n",
+                );
 
-                if actual.as_u64()
-                    != expected
-                {
+                panic!(
+                    "Rhenium: user stack leaked from previous process",
+                );
+            }
+
+            // ----------------------------------------------------
+            // Allocate a completely fresh physical stack frame.
+            // ----------------------------------------------------
+
+            let frame =
+                memory::allocate_user_frame()
+                    .expect(
+                        "Rhenium: failed to allocate user stack frame",
+                    );
+
+            memory::zero_frame(
+                frame,
+            );
+
+            unsafe {
+                self.mapper
+                    .map_to(
+                        page,
+                        frame,
+                        flags,
+                        &mut UserPageTableAllocator,
+                    )
+                    .expect(
+                        "Rhenium: failed to map user stack page",
+                    )
+                    .flush();
+            }
+
+            // ----------------------------------------------------
+            // Verify the exact physical frame.
+            // ----------------------------------------------------
+
+            match self.mapper.translate_addr(
+                virtual_address,
+            ) {
+                Some(actual) => {
+                    let expected =
+                        frame
+                            .start_address()
+                            .as_u64();
+
+                    if actual.as_u64()
+                        != expected
+                    {
+                        crate::serial::write_str(
+                            "USER STACK: WRONG PHYSICAL FRAME\n",
+                        );
+
+                        crate::serial::write_str(
+                            "  expected=",
+                        );
+
+                        crate::serial::write_hex(
+                            expected,
+                        );
+
+                        crate::serial::write_str(
+                            " actual=",
+                        );
+
+                        crate::serial::write_hex(
+                            actual.as_u64(),
+                        );
+
+                        crate::serial::write_str(
+                            "\n",
+                        );
+
+                        panic!(
+                            "Rhenium: user stack mapped to wrong frame",
+                        );
+                    }
+                }
+
+                None => {
                     crate::serial::write_str(
-                        "USER STACK: WRONG PHYSICAL FRAME\n",
-                    );
-
-                    crate::serial::write_str(
-                        "  expected=",
-                    );
-
-                    crate::serial::write_hex(
-                        expected,
-                    );
-
-                    crate::serial::write_str(
-                        " actual=",
-                    );
-
-                    crate::serial::write_hex(
-                        actual.as_u64(),
-                    );
-
-                    crate::serial::write_str(
-                        "\n",
+                        "USER STACK: TRANSLATION FAILED\n",
                     );
 
                     panic!(
-                        "Rusty: user stack mapped to wrong frame",
+                        "Rhenium: user stack mapping disappeared",
                     );
                 }
             }
 
-            None => {
-                crate::serial::write_str(
-                    "USER STACK: TRANSLATION FAILED\n",
-                );
+            crate::serial::write_str(
+                "USER STACK: NEW PA=",
+            );
 
-                panic!(
-                    "Rusty: user stack mapping disappeared",
-                );
-            }
+            crate::serial::write_hex(
+                frame
+                    .start_address()
+                    .as_u64(),
+            );
+
+            crate::serial::write_str(
+                "\n",
+            );
         }
 
         crate::serial::write_str(
@@ -757,7 +763,7 @@ impl UserAddressSpace {
     ) -> VirtAddr {
         VirtAddr::new(
             USER_STACK_ADDRESS
-                + PAGE_SIZE,
+                + USER_STACK_PAGES * PAGE_SIZE,
         )
     }
 }
@@ -909,7 +915,7 @@ fn rebuild_user_pml4_zero(
     let new_p3_frame =
         memory::allocate_page_table_frame()
             .expect(
-                "Rusty: failed to allocate private user P3",
+                "Rhenium: failed to allocate private user P3",
             );
 
     crate::serial::write_str(

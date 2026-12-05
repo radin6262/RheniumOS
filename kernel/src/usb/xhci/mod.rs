@@ -4,7 +4,7 @@
 //
 // The controller is driven in polled mode: interrupts stay disabled and the
 // event ring is consumed from normal kernel context. That matches how the
-// rest of Rusty schedules work (cooperative, syscall driven) and avoids
+// rest of Rhenium schedules work (cooperative, syscall driven) and avoids
 // sharing transfer state with an interrupt handler.
 //
 // Reference: Intel xHCI specification 1.1, chapters 4-6, and the Linux

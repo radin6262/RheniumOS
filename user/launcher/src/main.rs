@@ -3,7 +3,7 @@
 
 use core::panic::PanicInfo;
 
-use rusty_sdk::{
+use rhenium_sdk::{
     syscalls,
     ui::{
         Color,
@@ -110,14 +110,18 @@ pub extern "C" fn _start() -> ! {
         );
 
     if window.id() == 0 {
-        syscalls::stdout(
-            "Failed to create RustyOS app launcher window!\n",
+        syscalls::stderr(
+            "Failed to create RheniumOS app launcher window!\n",
         );
 
         syscalls::exit(
             1,
         );
     }
+
+    syscalls::stdout(
+        "RheniumOS: Launcher started\n",
+    );
 
     // --------------------------------------------------------
     // Window title, shown in the desktop chrome.
@@ -212,7 +216,7 @@ fn draw_launcher(
     window.draw_string(
         30,
         25,
-        "RustyOS Applications",
+        "RheniumOS Applications",
         2,
     );
 
@@ -340,7 +344,7 @@ fn draw_launcher(
     window.draw_string(
         TILE_X + 20,
         TILE_Y + 116,
-        "RustyOS terminal",
+        "RheniumOS terminal",
         1,
     );
 

@@ -2,10 +2,10 @@
 // Project helpers
 // ============================================================
 //
-// Everything the installer touches lives in the RustyOS project:
+// Everything the installer touches lives in the RheniumOS project:
 //
 //     files/                       extra files packed into the image
-//     target/debug/build/...       rusty-uefi.img produced by build.rs
+//     target/debug/build/...       rhenium-uefi.img produced by build.rs
 //
 // ============================================================
 
@@ -26,7 +26,7 @@ const MAX_NAME_LENGTH: usize = 64;
 // Locations
 // ============================================================
 
-/// The RustyOS checkout: `makeusb/` is a crate in its root.
+/// The RheniumOS checkout: `makeusb/` is a crate in its root.
 pub fn project_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -212,7 +212,7 @@ fn unique_path(dir: &Path, name: &str) -> PathBuf {
 // Image
 // ============================================================
 
-/// Newest `rusty-uefi.img` under `target/debug/build`.
+/// Newest `rhenium-uefi.img` under `target/debug/build`.
 ///
 /// The image lives in `target/debug/build/<package>/<hash>/out/`.
 pub fn find_image() -> Option<(PathBuf, u64, SystemTime)> {
@@ -234,7 +234,7 @@ pub fn find_image() -> Option<(PathBuf, u64, SystemTime)> {
                 continue;
             };
 
-            let image = hash.path().join("out").join("rusty-uefi.img");
+            let image = hash.path().join("out").join("rhenium-uefi.img");
 
             let Ok(metadata) = fs::metadata(&image) else {
                 continue;
@@ -276,7 +276,7 @@ pub fn build_image() -> Result<(PathBuf, u64, String), String> {
     }
 
     let (path, size, _) = find_image()
-        .ok_or_else(|| "rusty-uefi.img was not found under target/debug/build".to_string())?;
+        .ok_or_else(|| "rhenium-uefi.img was not found under target/debug/build".to_string())?;
 
     Ok((path, size, log))
 }
