@@ -1,3 +1,5 @@
+#### update outdated readme.md(outdated messages for font stuff still in kernel and old ui info)
+#### add a system info app. (shall only display os build and name and version for now)
 #### Fix all tests. {All shall be passing}
 #### Fix the pointer desyncing from txt
 #### Ship the Rhenium-ABI(formerly rustysdk) with rhenium repo
