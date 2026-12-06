@@ -1,11 +1,7 @@
+#### Fix all tests. {All shall be passing}
+#### Fix the pointer desyncing from txt
+#### Ship the Rhenium-ABI(formerly rustysdk) with rhenium repo
+#### Add usb mass storage support.
 
-Cosmetics:
-add a start menu which looks like win 2k start menu
-
-RGK(Rusty Graphical Development Kit)
-an app which is like an editor for a Rusty app. you may drag and drop premade widgets and use a custom scripting language to add functionality to buttons or etc
-(the RGK will throw out a rust project with the linker and the rustysdk)
-
-
-Advanced(Not for Now):
-add capablity to run a few programs at once
+### Idea but not **planned** yet:
+#### Add the Rtk(rhenium toolkit - offers premade ui widgets for rhenium apps)
