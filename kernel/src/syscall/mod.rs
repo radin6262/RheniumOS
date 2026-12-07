@@ -769,19 +769,22 @@ fn syscall_read(frame: &mut SyscallFrame, interrupt: &mut UserInterruptFrame) ->
     // Several applications can sit in SYS_READ at the same time, so
     // without this check the first one to poll would take keys that
     // were meant for the window the user is typing into.
+    //
+    // A background application must NOT get an immediate `0` here:
+    // its read loop would call SYS_READ again straight away and spin
+    // through userspace forever, starving every other process. A
+    // blocking read therefore still blocks below, it just never
+    // consumes a key.
     // --------------------------------------------------------
 
-    if let Some(focused) =
-        crate::wm::focused_owner_pid()
-    {
-        if let Some(current) =
-            crate::process::current_pid()
-        {
-            if focused != current {
-                return 0;
-            }
-        }
-    }
+    let keys_allowed = match (
+        crate::wm::focused_owner_pid(),
+        crate::process::current_pid(),
+    ) {
+        (Some(focused), Some(current)) => focused == current,
+
+        _ => true,
+    };
 
     // --------------------------------------------------------
     // Look for a keyboard event.
@@ -794,7 +797,9 @@ fn syscall_read(frame: &mut SyscallFrame, interrupt: &mut UserInterruptFrame) ->
     // We only want KeyDown here.
     // --------------------------------------------------------
 
-    while let Some(event) = crate::input::poll_keyboard_event() {
+    while keys_allowed
+        && let Some(event) = crate::input::poll_keyboard_event()
+    {
         match event {
             crate::input::InputEvent::KeyDown { key, modifiers } => {
                 let ascii = key_to_ascii(key, modifiers);
@@ -2101,58 +2106,13 @@ fn syscall_click_rect(frame: &SyscallFrame) -> u64 {
 
     let height = frame.r10 as usize;
 
-    {
-        use core::sync::atomic::{AtomicU64, Ordering};
-
-        static SEEN: AtomicU64 = AtomicU64::new(0);
-
-        if width == 240
-            && height == 104
-            && SEEN.fetch_add(1, Ordering::Relaxed) < 6
-        {
-            crate::serial::write_str("CR entry pid=0x");
-
-            crate::serial::write_usize(frame.rax as usize);
-
-            crate::serial::write_str(" x=");
-
-            crate::serial::write_usize(x);
-
-            crate::serial::write_str(" y=");
-
-            crate::serial::write_usize(y);
-
-            crate::serial::write_str(" w=");
-
-            crate::serial::write_usize(width);
-
-            crate::serial::write_str(" h=");
-
-            crate::serial::write_usize(height);
-
-            crate::serial::write_str("\n");
-        }
-    }
-
     let mut wm_lock = crate::wm::WM.lock();
-
-    if width == 240
-        && height == 104
-    {
-        crate::serial::write_str("CR locked\n");
-    }
 
     let Some(ref mut compositor) = *wm_lock else {
         return 0;
     };
 
     let hit = compositor.sys_click_rect(x, y, width, height);
-
-    if width == 240
-        && height == 104
-    {
-        crate::serial::write_str("CR done\n");
-    }
 
     if hit { 1 } else { 0 }
 }

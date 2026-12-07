@@ -38,6 +38,11 @@ const POLL_INTERVAL_US: u64 = 50;
 
 const MAX_SLOTS: u8 = 64;
 
+// Endpoint type field of an endpoint context (xHCI 6.2.3, table 6-3).
+const EP_TYPE_BULK_OUT: u8 = 2;
+const EP_TYPE_BULK_IN: u8 = 6;
+const EP_TYPE_INTERRUPT_IN: u8 = 7;
+
 // ============================================================
 // Errors
 // ============================================================
@@ -939,6 +944,40 @@ impl Xhci {
         interval: u8,
         ring_physical: u64,
     ) -> Result<()> {
+        self.configure_endpoint(slot, dci, max_packet, interval, EP_TYPE_INTERRUPT_IN, ring_physical)
+    }
+
+    /// Configure a bulk endpoint (mass storage data pipes).
+    pub fn configure_bulk(
+        &mut self,
+        slot: u8,
+        dci: u8,
+        max_packet: u16,
+        direction_in: bool,
+        ring_physical: u64,
+    ) -> Result<()> {
+        let ep_type = if direction_in {
+            EP_TYPE_BULK_IN
+        } else {
+            EP_TYPE_BULK_OUT
+        };
+
+        self.configure_endpoint(slot, dci, max_packet, 0, ep_type, ring_physical)
+    }
+
+    /// Configure one endpoint context and tell the controller about it.
+    ///
+    /// `ep_type` is the xHCI endpoint type field: 2 bulk OUT, 6 bulk IN,
+    /// 7 interrupt IN.
+    pub fn configure_endpoint(
+        &mut self,
+        slot: u8,
+        dci: u8,
+        max_packet: u16,
+        interval: u8,
+        ep_type: u8,
+        ring_physical: u64,
+    ) -> Result<()> {
         let (previous_entries, device_context) = {
             let entry = self.slots[slot as usize]
                 .as_ref()
@@ -981,8 +1020,10 @@ impl Xhci {
         let max_packet = max_packet.min(1024) as u32;
 
         self.input.write_u32(offset, (interval as u32) << 16);
-        self.input
-            .write_u32(offset + 4, (3 << 1) | (7 << 3) | (max_packet << 16));
+        self.input.write_u32(
+            offset + 4,
+            (3 << 1) | ((ep_type as u32) << 3) | (max_packet << 16),
+        );
         self.input
             .write_u32(offset + 8, (ring_physical as u32) | 1);
         self.input
@@ -997,6 +1038,60 @@ impl Xhci {
         if let Some(entry) = self.slots[slot as usize].as_mut() {
             entry.context_entries = context_entries;
         }
+
+        Ok(())
+    }
+
+    /// Move `length` bytes over a bulk endpoint and wait for completion.
+    ///
+    /// `buffer` is the physical address of the data buffer and `buffer_size`
+    /// its capacity. Returns the number of bytes actually transferred. The
+    /// caller owns the endpoint's ring and must publish one transfer at a
+    /// time.
+    pub fn bulk_transfer(
+        &mut self,
+        slot: u8,
+        dci: u8,
+        ring: &mut TrbRing,
+        buffer: u64,
+        buffer_size: usize,
+        length: usize,
+        direction_in: bool,
+    ) -> Result<usize> {
+        if length == 0 || length > buffer_size {
+            return Err(Error::Unsupported);
+        }
+
+        let trb = Trb::normal(buffer, length, direction_in, slot, true, true);
+
+        let address = ring.enqueue(trb);
+
+        self.regs.ring_doorbell(slot, dci as u32);
+
+        let event = self.wait_transfer(slot, dci, address)?;
+
+        Ok(length.saturating_sub(event.residual() as usize))
+    }
+
+    /// Reset an endpoint after a stall and point it back at the start of its
+    /// ring, ready to accept new transfers.
+    pub fn recover_endpoint(
+        &mut self,
+        slot: u8,
+        dci: u8,
+        ring: &mut TrbRing,
+    ) -> Result<()> {
+        self.submit_command(Trb::reset_endpoint(slot, dci, true))?;
+
+        ring.reset();
+
+        self.submit_command(Trb::set_tr_dequeue(
+            slot,
+            dci,
+            ring.physical(),
+            true,
+            true,
+        ))?;
 
         Ok(())
     }

@@ -305,6 +305,36 @@ impl Trb {
         }
     }
 
+    /// Reset Endpoint command (xHCI 4.6.8): rewinds an endpoint after a
+    /// stall so it can be re-armed.
+    pub fn reset_endpoint(slot: u8, dci: u8, cycle: bool) -> Self {
+        Self {
+            parameter: 0,
+            status: 0,
+            control: Self::control(TRB_RESET_ENDPOINT, slot, cycle)
+                | ((dci as u32) << 16),
+        }
+    }
+
+    /// Set TR Dequeue Pointer command (xHCI 4.6.9): points an endpoint back
+    /// at the start of its transfer ring.
+    pub fn set_tr_dequeue(
+        slot: u8,
+        dci: u8,
+        dequeue: u64,
+        dcs: bool,
+        cycle: bool,
+    ) -> Self {
+        Self {
+            // Bit 0 of the parameter is the Dequeue Cycle State; the pointer
+            // itself is 16-byte aligned.
+            parameter: (dequeue & !0xF) | dcs as u64,
+            status: 0,
+            control: Self::control(TRB_SET_TR_DEQUEUE, slot, cycle)
+                | ((dci as u32) << 16),
+        }
+    }
+
     pub fn configure_endpoint(input_context: u64, slot: u8, cycle: bool) -> Self {
         Self {
             parameter: input_context,

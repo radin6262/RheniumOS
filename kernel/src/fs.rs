@@ -28,10 +28,11 @@ use alloc::string::String;
 use core::fmt::Write as _;
 
 use fatfs::no_std_io::{Error, ErrorKind, Read, Seek, SeekFrom, Result as IoResult, Write};
-use fatfs::{FileSystem, FsOptions};
+use fatfs::{FileSystem, FsOptions, ReadWriteSeek};
 use spin::Mutex;
 
 use crate::serial;
+use crate::usb;
 
 /// Sector size of the generated volume image (see build.rs).
 const SECTOR_SIZE: usize = 512;
@@ -162,6 +163,169 @@ impl Seek for RamDisk {
 }
 
 // ============================================================
+// USB block device
+// ============================================================
+
+/// A FAT volume on a USB mass storage drive.
+///
+/// Sectors go through [`crate::usb::read_sectors`] / [`crate::usb::write_sectors`]
+/// in 512-byte blocks. `base` is the volume's first sector on the drive, so a
+/// partitioned stick (MBR at LBA 0, FAT at the partition start) works like a
+/// superfloppy. One sector is cached because FAT metadata is read and written
+/// in small pieces and a block transfer is relatively expensive.
+struct UsbDisk {
+    base: u64,
+    position: u64,
+    cache: [u8; SECTOR_SIZE],
+    cached: Option<u64>,
+    dirty: bool,
+    capacity: u64,
+}
+
+impl UsbDisk {
+    fn new(base: u64, capacity: u64) -> Self {
+        Self {
+            base,
+            position: 0,
+            cache: [0; SECTOR_SIZE],
+            cached: None,
+            dirty: false,
+            capacity,
+        }
+    }
+
+    /// Make `sector` (relative to the volume) the cached sector.
+    fn load(&mut self, sector: u64) -> bool {
+        if self.cached == Some(sector) {
+            return true;
+        }
+
+        if !self.flush_cache() {
+            return false;
+        }
+
+        if !usb::read_sectors(self.base + sector, 1, &mut self.cache) {
+            return false;
+        }
+
+        self.cached = Some(sector);
+
+        true
+    }
+
+    /// Write the cached sector back, if it changed.
+    fn flush_cache(&mut self) -> bool {
+        if !self.dirty {
+            return true;
+        }
+
+        let Some(sector) = self.cached else {
+            self.dirty = false;
+            return true;
+        };
+
+        if !usb::write_sectors(self.base + sector, &self.cache) {
+            return false;
+        }
+
+        self.dirty = false;
+
+        true
+    }
+}
+
+impl Read for UsbDisk {
+    fn read(&mut self, buffer: &mut [u8]) -> IoResult<usize> {
+        let mut done = 0usize;
+
+        while done < buffer.len() && self.position < self.capacity {
+            let sector = self.position / SECTOR_SIZE as u64;
+
+            if !self.load(sector) {
+                return Err(Error::new(ErrorKind::Other, "USB read failed"));
+            }
+
+            let offset = (self.position % SECTOR_SIZE as u64) as usize;
+
+            let count = (SECTOR_SIZE - offset)
+                .min(buffer.len() - done)
+                .min((self.capacity - self.position) as usize);
+
+            buffer[done..done + count]
+                .copy_from_slice(&self.cache[offset..offset + count]);
+
+            self.position += count as u64;
+            done += count;
+        }
+
+        Ok(done)
+    }
+}
+
+impl Write for UsbDisk {
+    fn write(&mut self, buffer: &[u8]) -> IoResult<usize> {
+        let mut done = 0usize;
+
+        while done < buffer.len() && self.position < self.capacity {
+            let sector = self.position / SECTOR_SIZE as u64;
+
+            if !self.load(sector) {
+                return Err(Error::new(ErrorKind::Other, "USB read failed"));
+            }
+
+            let offset = (self.position % SECTOR_SIZE as u64) as usize;
+
+            let count = (SECTOR_SIZE - offset)
+                .min(buffer.len() - done)
+                .min((self.capacity - self.position) as usize);
+
+            self.cache[offset..offset + count]
+                .copy_from_slice(&buffer[done..done + count]);
+
+            self.dirty = true;
+
+            self.position += count as u64;
+            done += count;
+        }
+
+        Ok(done)
+    }
+
+    fn flush(&mut self) -> IoResult<()> {
+        if self.flush_cache() {
+            Ok(())
+        } else {
+            Err(Error::new(ErrorKind::Other, "USB write failed"))
+        }
+    }
+}
+
+impl Seek for UsbDisk {
+    fn seek(&mut self, position: SeekFrom) -> IoResult<u64> {
+        let resolved = match position {
+            SeekFrom::Start(offset) => offset as i128,
+
+            SeekFrom::End(offset) => self.capacity as i128 + offset as i128,
+
+            SeekFrom::Current(offset) => self.position as i128 + offset as i128,
+        };
+
+        if resolved < 0 {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                "seek before the start of the drive",
+            ));
+        }
+
+        self.flush_cache();
+
+        self.position = resolved.min(self.capacity as i128) as u64;
+
+        Ok(self.position)
+    }
+}
+
+// ============================================================
 // Mounted volume
 // ============================================================
 
@@ -183,6 +347,38 @@ impl core::ops::Deref for Volume {
 }
 
 static VOLUME: Mutex<Option<Volume>> = Mutex::new(None);
+
+/// The FAT volume on the USB mass storage drive, when one is attached.
+///
+/// `FileSystem` is only `Send` through the same single-threaded assumption
+/// as [`Volume`].
+struct UsbVolume(FileSystem<UsbDisk>);
+
+unsafe impl Send for UsbVolume {}
+
+impl core::ops::Deref for UsbVolume {
+    type Target = FileSystem<UsbDisk>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+static USB_VOLUME: Mutex<Option<UsbVolume>> = Mutex::new(None);
+
+/// Prefix that routes a path to the USB volume instead of the boot volume.
+const USB_PREFIXES: [&str; 4] = ["USB:", "usb:", "USB/", "usb/"];
+
+/// Split a path into the volume it names and the path within that volume.
+fn route(path: &str) -> (bool, &str) {
+    for prefix in USB_PREFIXES {
+        if let Some(rest) = path.strip_prefix(prefix) {
+            return (true, rest.trim_start_matches('/'));
+        }
+    }
+
+    (false, path)
+}
 
 // ============================================================
 // Initialization
@@ -293,6 +489,137 @@ pub fn mounted() -> bool {
     VOLUME.lock().is_some()
 }
 
+/// Mount the FAT volume of a USB mass storage drive, if one is attached.
+///
+/// The boot volume image is loaded by the bootloader, so this is the only
+/// volume that involves the USB stack. Handles both a superfloppy (boot
+/// sector at LBA 0) and an MBR-partitioned stick with a FAT partition.
+/// Returns whether a volume was mounted.
+pub fn mount_usb() -> bool {
+    if USB_VOLUME.lock().is_some() {
+        return true;
+    }
+
+    let Some(blocks) = usb::storage_blocks() else {
+        return false;
+    };
+
+    if blocks == 0 {
+        return false;
+    }
+
+    let mut sector = [0u8; SECTOR_SIZE];
+
+    if !usb::read_sectors(0, 1, &mut sector) {
+        serial::write_str("FS: USB drive does not answer sector reads\n");
+        return false;
+    }
+
+    // A FAT boot sector carries the BPB signature at 510 and a jump
+    // instruction in front of the BPB.
+    let is_boot_sector = |sector: &[u8; SECTOR_SIZE]| {
+        let bytes_per_sector = u16::from_le_bytes([sector[11], sector[12]]) as usize;
+
+        sector[510] == 0x55
+            && sector[511] == 0xAA
+            && bytes_per_sector == SECTOR_SIZE
+            && (sector[0] == 0xEB || sector[0] == 0xE9)
+    };
+
+    let mut base = 0u64;
+
+    if !is_boot_sector(&sector) {
+        // MBR: take the first FAT partition.
+        base = 0;
+
+        let mut index = 0usize;
+
+        while index < 4 {
+            let entry = 446 + index * 16;
+            let kind = sector[entry + 4];
+            let start = u32::from_le_bytes([
+                sector[entry + 8],
+                sector[entry + 9],
+                sector[entry + 10],
+                sector[entry + 11],
+            ]) as u64;
+
+            if start != 0
+                && matches!(kind, 0x01 | 0x04 | 0x06 | 0x0B | 0x0C)
+                && usb::read_sectors(start, 1, &mut sector)
+                && is_boot_sector(&sector)
+            {
+                base = start;
+                break;
+            }
+
+            index += 1;
+        }
+
+        if base == 0 {
+            serial::write_str("FS: USB drive holds no FAT volume\n");
+            return false;
+        }
+    }
+
+    let disk = UsbDisk::new(base, blocks.saturating_sub(base) * SECTOR_SIZE as u64);
+
+    let options = FsOptions::new().update_accessed_date(false);
+
+    let filesystem = match FileSystem::new(disk, options) {
+        Ok(filesystem) => filesystem,
+        Err(error) => {
+            serial::write_str("FS: USB mount failed: ");
+            serial::write_str(&alloc::format!("{:?}", error));
+            serial::write_str("\n");
+            return false;
+        }
+    };
+
+    let fat_type = match filesystem.fat_type() {
+        fatfs::FatType::Fat12 => "FAT12",
+        fatfs::FatType::Fat16 => "FAT16",
+        fatfs::FatType::Fat32 => "FAT32",
+    };
+
+    serial::write_str("FS: mounted USB ");
+    serial::write_str(fat_type);
+    serial::write_str(" volume at LBA ");
+    serial::write_usize(base as usize);
+    serial::write_str(" blocks=");
+    serial::write_usize(blocks as usize);
+    serial::write_str("\n");
+
+    // Log the USB root directory so the boot log shows the drive's contents.
+    {
+        let root = filesystem.root_dir();
+
+        let mut count = 0usize;
+
+        for entry in root.iter() {
+            let Ok(entry) = entry else {
+                continue;
+            };
+
+            serial::write_str("FS: usb file ");
+            serial::write_str(&entry.file_name());
+            serial::write_str(" size=");
+            serial::write_usize(entry.len() as usize);
+            serial::write_str("\n");
+
+            count += 1;
+        }
+
+        serial::write_str("FS: usb root entries=");
+        serial::write_usize(count);
+        serial::write_str("\n");
+    }
+
+    *USB_VOLUME.lock() = Some(UsbVolume(filesystem));
+
+    true
+}
+
 // ============================================================
 // Directory listing
 // ============================================================
@@ -312,12 +639,32 @@ pub fn list(buffer: &mut [u8]) -> Result<usize, FsError> {
 /// them apart from files. The listing is truncated on a line boundary if it
 /// does not fit; returns the number of bytes written.
 pub fn list_dir(path: &str, buffer: &mut [u8]) -> Result<usize, FsError> {
+    let (usb_path, sub) = route(path);
+
+    if usb_path {
+        let guard = USB_VOLUME.lock();
+
+        let Some(filesystem) = guard.as_ref() else {
+            return Err(FsError::NotMounted);
+        };
+
+        return list_in(&filesystem.0, sub, buffer);
+    }
+
     let guard = VOLUME.lock();
 
     let Some(filesystem) = guard.as_ref() else {
         return Err(FsError::NotMounted);
     };
 
+    list_in(&filesystem.0, sub, buffer)
+}
+
+fn list_in<T: ReadWriteSeek>(
+    filesystem: &FileSystem<T>,
+    path: &str,
+    buffer: &mut [u8],
+) -> Result<usize, FsError> {
     let root = filesystem.root_dir();
 
     let path = path.trim_matches('/');
@@ -379,12 +726,32 @@ pub fn read_file(path: &str, buffer: &mut [u8]) -> Result<usize, FsError> {
         return Err(FsError::NotFound);
     }
 
+    let (usb_path, sub) = route(path);
+
+    if usb_path {
+        let guard = USB_VOLUME.lock();
+
+        let Some(filesystem) = guard.as_ref() else {
+            return Err(FsError::NotMounted);
+        };
+
+        return read_in(&filesystem.0, sub, buffer);
+    }
+
     let guard = VOLUME.lock();
 
     let Some(filesystem) = guard.as_ref() else {
         return Err(FsError::NotMounted);
     };
 
+    read_in(&filesystem.0, sub, buffer)
+}
+
+fn read_in<T: ReadWriteSeek>(
+    filesystem: &FileSystem<T>,
+    path: &str,
+    buffer: &mut [u8],
+) -> Result<usize, FsError> {
     let root = filesystem.root_dir();
 
     let path = path.trim_start_matches('/').trim_end_matches('\0');
@@ -435,12 +802,32 @@ pub fn write_file(path: &str, data: &[u8]) -> Result<usize, FsError> {
         return Err(FsError::NotFound);
     }
 
+    let (usb_path, sub) = route(path);
+
+    if usb_path {
+        let guard = USB_VOLUME.lock();
+
+        let Some(filesystem) = guard.as_ref() else {
+            return Err(FsError::NotMounted);
+        };
+
+        return write_in(&filesystem.0, sub, data);
+    }
+
     let guard = VOLUME.lock();
 
     let Some(filesystem) = guard.as_ref() else {
         return Err(FsError::NotMounted);
     };
 
+    write_in(&filesystem.0, sub, data)
+}
+
+fn write_in<T: ReadWriteSeek>(
+    filesystem: &FileSystem<T>,
+    path: &str,
+    data: &[u8],
+) -> Result<usize, FsError> {
     let root = filesystem.root_dir();
 
     let path = path.trim_start_matches('/').trim_end_matches('\0');

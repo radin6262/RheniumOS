@@ -98,6 +98,8 @@ pub enum LaunchRequest {
     Pictures,
 
     ControlPanel,
+
+    SystemInfo,
 }
 
 /// An in-progress title bar drag.
@@ -933,6 +935,8 @@ impl Compositor {
 
                 5 => LaunchRequest::ControlPanel,
 
+                6 => LaunchRequest::SystemInfo,
+
                 _ => return,
             };
 
@@ -949,6 +953,8 @@ impl Compositor {
                 LaunchRequest::Pictures => "Pictures",
 
                 LaunchRequest::ControlPanel => "Control Panel",
+
+                LaunchRequest::SystemInfo => "System Info",
             };
 
         if !self.reveal_window_by_title(
@@ -1168,8 +1174,6 @@ impl Compositor {
                                 false;
 
                             if self.suppress_click {
-                                crate::serial::write_str("CLICK: suppressed\n");
-
                                 // The chrome handled this press;
                                 // the application must not see it.
                                 self.suppress_click =
@@ -1182,10 +1186,6 @@ impl Compositor {
 
                                 self.click_y =
                                     self.click_start_y;
-
-                                if self.click_x > 400 && self.click_y < 700 {
-                                    crate::serial::write_str("CLICK: pending set\n");
-                                }
 
                                 self.click_pending =
                                     true;
@@ -1338,40 +1338,6 @@ impl Compositor {
         let click_y =
             self.click_y as usize;
 
-        {
-            use core::sync::atomic::{AtomicU64, Ordering};
-
-            static SHOWN: AtomicU64 = AtomicU64::new(0);
-
-            if click_x > 500 && SHOWN.fetch_add(1, Ordering::Relaxed) < 10 {
-                crate::serial::write_str("HIT: click=");
-
-                crate::serial::write_usize(click_x);
-
-                crate::serial::write_str(",");
-
-                crate::serial::write_usize(click_y);
-
-                crate::serial::write_str(" rect=");
-
-                crate::serial::write_usize(x);
-
-                crate::serial::write_str(",");
-
-                crate::serial::write_usize(y);
-
-                crate::serial::write_str("+");
-
-                crate::serial::write_usize(width);
-
-                crate::serial::write_str("x");
-
-                crate::serial::write_usize(height);
-
-                crate::serial::write_str("\n");
-            }
-        }
-
         // ------------------------------------------------
         // Only the focused window sees the click.
         //
@@ -1380,12 +1346,6 @@ impl Compositor {
         // swallow it before the focused window looks at it.
         // ------------------------------------------------
 
-        if width == 240
-            && height == 104
-        {
-            crate::serial::write_str("CC A\n");
-        }
-
         let focused = self
             .focused_visible_id()
             .and_then(|id| self.windows.get(&id));
@@ -1393,12 +1353,6 @@ impl Compositor {
         let Some(focused) = focused else {
             return false;
         };
-
-        if width == 240
-            && height == 104
-        {
-            crate::serial::write_str("CC B\n");
-        }
 
         if !super::chrome::Chrome::frame_contains(
             focused,
@@ -1437,12 +1391,6 @@ impl Compositor {
         }
 
         self.click_pending = false;
-
-        if width == 240
-            && height == 104
-        {
-            crate::serial::write_str("CC HIT\n");
-        }
 
         true
     }

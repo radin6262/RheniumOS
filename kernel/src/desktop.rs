@@ -40,6 +40,9 @@ pub static PICTURES_ELF: &[u8] =
 pub static CONTROL_PANEL_ELF: &[u8] =
     include_bytes!("../../user/control/ControlPanel");
 
+pub static SYSTEM_INFO_ELF: &[u8] =
+    include_bytes!("../../user/sysinfo/SystemInfo");
+
 #[unsafe(no_mangle)]
 pub extern "C" fn rhenium_desktop_idle() -> ! {
     crate::serial::write_str("DESKTOP: idle\n");
@@ -114,6 +117,10 @@ pub extern "C" fn rhenium_desktop_idle() -> ! {
 
                     crate::wm::compositor::LaunchRequest::ControlPanel => {
                         ("DESKTOP: launching control panel\n", CONTROL_PANEL_ELF)
+                    }
+
+                    crate::wm::compositor::LaunchRequest::SystemInfo => {
+                        ("DESKTOP: launching system info\n", SYSTEM_INFO_ELF)
                     }
                 };
 

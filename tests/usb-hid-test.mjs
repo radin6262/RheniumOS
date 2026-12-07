@@ -348,8 +348,11 @@ async function main() {
             });
         };
 
-        // Terminal's red traffic light: (290 + 18, 175 - 30 + 15).
-        await sendAbsolute(308, 160);
+        // Terminal's close button: the controls sit at the right end of
+        // the title bar, so this is (290 + 700 - 13, 175 - 11).
+        const closeButton = { x: 290 + 700 - 13, y: 175 - 11 };
+
+        await sendAbsolute(closeButton.x, closeButton.y);
         await sleep(400);
         await sendButton(true);
         await sleep(80);
@@ -368,7 +371,12 @@ async function main() {
         const idleImage = parsePpm(IDLE_SCREENSHOT);
 
         const idleCursor = { x: idleX - 4, y: idleY - 4, width: 30, height: 30 };
-        const oldCursor = { x: 308 - 4, y: 160 - 4, width: 30, height: 30 };
+        const oldCursor = {
+            x: closeButton.x - 4,
+            y: closeButton.y - 4,
+            width: 30,
+            height: 30,
+        };
 
         const movedPixels = countBright(idleImage, idleCursor);
         const stalePixels = countBright(idleImage, oldCursor);

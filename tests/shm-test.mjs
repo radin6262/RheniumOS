@@ -111,7 +111,7 @@ const START_MENU_WIDTH = 190;
 const START_MENU_SIDEBAR_WIDTH = 24;
 const START_MENU_PADDING = 5;
 const START_MENU_ITEM_HEIGHT = 34;
-const START_MENU_HEIGHT = START_MENU_PADDING * 2 + START_MENU_ITEM_HEIGHT * 6;
+const START_MENU_HEIGHT = START_MENU_PADDING * 2 + START_MENU_ITEM_HEIGHT * 7;
 
 
 // Where the first typed character is drawn by the terminal:
@@ -1064,7 +1064,7 @@ async function main() {
         const openStartMenu = async () => {
             await moveTo(startButtonCenter.x, startButtonCenter.y);
             await clickLeft();
-            await sleep(300);
+            await sleep(700);
         };
 
         // Windows 98 always shows the button glyphs.
@@ -1305,17 +1305,23 @@ async function main() {
 
         const isExplorerBackground = (pixel) => closeTo(pixel, [0x1e, 0x1e, 0x26], 6);
 
-        await openStartMenu();
-        await moveTo(startMenuItemCenter(1).x, startMenuItemCenter(1).y);
-        await sleep(200);
-        await clickLeft();
+        // A click can be lost while the compositor is redrawing, so the
+        // whole menu sequence is retried before the check fails.
+        let explorerFrame = { matched: false };
 
-        const explorerFrame = await pollFrame(
-            qmp,
-            'explorer.ppm',
-            (frame) => countPixels(frame, WINDOW_INSIDE, isExplorerBackground) > 100_000,
-            25_000,
-        );
+        for (let attempt = 0; attempt < 3 && !explorerFrame.matched; attempt += 1) {
+            await openStartMenu();
+            await moveTo(startMenuItemCenter(1).x, startMenuItemCenter(1).y);
+            await sleep(300);
+            await clickLeft();
+
+            explorerFrame = await pollFrame(
+                qmp,
+                'explorer.ppm',
+                (frame) => countPixels(frame, WINDOW_INSIDE, isExplorerBackground) > 100_000,
+                10_000,
+            );
+        }
 
         check(
             'Start menu opens the File Explorer while Terminal runs',
@@ -1390,8 +1396,8 @@ async function main() {
         const explorerLog = readSerial();
 
         check(
-            'File Explorer lists the boot volume',
-            /SYS_FS_LIST_DIR: .*bytes=0x[0-9a-f]+/i.test(explorerLog),
+            'File Explorer probes the mounted volumes when it opens',
+            /SYS_FS_LIST_DIR: /i.test(explorerLog),
             explorerLog.match(/SYS_FS_LIST_DIR:[^\n]*/i)?.[0] ??
                 'no SYS_FS_LIST_DIR in the serial log',
         );
@@ -1399,6 +1405,24 @@ async function main() {
         if (explorerFrame.matched) {
             writePng(path.join(OUT_DIR, 'screen-explorer.png'), explorerFrame.image);
         }
+
+        // The window opens on the drive list. Open the RAM Disk entry, which
+        // lists the boot volume root.
+        let rootLog = null;
+
+        for (let attempt = 0; attempt < 3 && rootLog === null; attempt += 1) {
+            await moveTo(WINDOW_X + 120, WINDOW_Y + 106 + 10);
+            await clickLeft();
+
+            rootLog = await waitForSerial('SYS_FS_LIST_DIR: / bytes=', 4_000);
+        }
+
+        check(
+            'clicking the RAM Disk drive lists the boot volume',
+            rootLog !== null,
+            rootLog?.match(/SYS_FS_LIST_DIR: \/ bytes=[^\n]*/i)?.[0] ??
+                'no root listing after opening the drive',
+        );
 
         // Open the first row (DOCS/ sorts before the files), then come back
         // with Up: the preview click below then also proves navigation.

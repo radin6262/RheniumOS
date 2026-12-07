@@ -4,7 +4,7 @@
 use core::cell::UnsafeCell;
 use core::panic::PanicInfo;
 
-use rhenium_sdk::{
+use rhenium_abi::{
     syscalls,
     ui::{
         Color,

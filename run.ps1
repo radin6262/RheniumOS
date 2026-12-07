@@ -15,6 +15,16 @@ $RheniumImage = Get-ChildItem `
     -Filter "rhenium-uefi.img" |
     Select-Object -First 1 -ExpandProperty FullName
 
+# A USB mass storage drive so the File Explorer's drive list also shows
+# "USB Drive". The build's FAT volume image is copied to a scratch file:
+# the bootloader reads the original as its ramdisk, so QEMU must not
+# share it with the USB stick.
+$FilesImage = Join-Path (Split-Path $RheniumImage) "rhenium-files.img"
+
+$UsbImage = Join-Path $env:TEMP "rhenium-usb.img"
+
+Copy-Item -Path $FilesImage -Destination $UsbImage -Force
+
 # Input comes from the USB stack: qemu-xhci is the controller Rhenium drives,
 # and usb-kbd/usb-mouse are attached to its root ports. Remove those three
 # -device flags to run against the PS/2 controller instead (the kernel keeps
@@ -26,5 +36,7 @@ qemu-system-x86_64 `
     -device qemu-xhci,id=xhci `
     -device usb-kbd,bus=xhci.0 `
     -device usb-mouse,bus=xhci.0 `
+    -drive "if=none,id=usbstick,format=raw,file=$UsbImage" `
+    -device usb-storage,drive=usbstick,bus=xhci.0 `
     -drive "format=raw,file=$RheniumImage" `
     -serial stdio

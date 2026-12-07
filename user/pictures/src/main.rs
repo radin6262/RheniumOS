@@ -30,7 +30,7 @@ use core::cell::UnsafeCell;
 use core::panic::PanicInfo;
 use core::str;
 
-use rhenium_sdk::{
+use rhenium_abi::{
     image,
     syscalls,
     ui::{

@@ -2,14 +2,16 @@
 // RheniumOS File Explorer
 // ============================================================
 //
-// A Ring 3 application that browses the FAT volume the kernel
-// mounted from the boot ramdisk.
+// A Ring 3 application that starts with a list of the mounted
+// volumes and browses the directory tree of the one the user
+// picks. The boot ramdisk is always present; a USB mass storage
+// drive appears once the kernel has mounted its FAT volume.
 //
 // Layout:
 //
 //     +--------------------------------------------------+
 //     | File Explorer                                    |
-//     | /DOCS/                                           |
+//     | RAM Disk:/                                       |
 //     | [Up]                                             |
 //     | Name                              Size | content |
 //     | DOCS/                                0 | ...     |
@@ -35,7 +37,7 @@ use core::cell::UnsafeCell;
 use core::panic::PanicInfo;
 use core::sync::atomic::{AtomicI32, Ordering};
 
-use rhenium_sdk::{
+use rhenium_abi::{
     syscalls,
     ui::{
         Color,
@@ -278,6 +280,40 @@ impl Rect {
 }
 
 // ============================================================
+// Drives
+// ============================================================
+
+/// A mounted volume the explorer can browse.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Drive {
+    /// The FAT volume the bootloader loaded into memory.
+    Ram,
+
+    /// The FAT volume on an attached USB mass storage drive.
+    Usb,
+}
+
+impl Drive {
+    /// Prefix that routes a filesystem syscall to this volume.
+    const fn prefix(self) -> &'static [u8] {
+        match self {
+            Drive::Ram => b"",
+
+            Drive::Usb => b"USB:/",
+        }
+    }
+
+    /// Name shown in the drive list and in the path bar.
+    const fn label(self) -> &'static str {
+        match self {
+            Drive::Ram => "RAM Disk",
+
+            Drive::Usb => "USB Drive",
+        }
+    }
+}
+
+// ============================================================
 // Directory entry
 // ============================================================
 
@@ -287,6 +323,10 @@ struct Entry {
     name_length: usize,
     size: u64,
     is_directory: bool,
+
+    /// Set on an entry of the drive list; `None` for a directory
+    /// entry read from a volume.
+    drive: Option<Drive>,
 }
 
 const EMPTY_ENTRY: Entry = Entry {
@@ -294,6 +334,7 @@ const EMPTY_ENTRY: Entry = Entry {
     name_length: 0,
     size: 0,
     is_directory: false,
+    drive: None,
 };
 
 // ============================================================
@@ -310,6 +351,10 @@ struct Explorer {
 
     /// Index of the selected entry, or `usize::MAX`.
     selected: usize,
+
+    /// Volume being browsed, or `None` while the drive list is
+    /// shown.
+    drive: Option<Drive>,
 
     /// Current directory relative to the volume root, with a
     /// trailing slash. Empty means the root itself.
@@ -341,6 +386,8 @@ impl Explorer {
 
             selected: usize::MAX,
 
+            drive: None,
+
             path: [0u8; PATH_CAPACITY],
 
             path_length: 0,
@@ -363,7 +410,8 @@ impl Explorer {
     // Directory handling
     // --------------------------------------------------------
 
-    /// Re-read the current directory.
+    /// Re-read the current directory, or rebuild the drive list
+    /// while no volume is open.
     fn refresh(
         &mut self,
     ) {
@@ -376,6 +424,12 @@ impl Explorer {
         self.preview_length = 0;
 
         self.preview_name_length = 0;
+
+        if self.drive.is_none() {
+            self.refresh_drives();
+
+            return;
+        }
 
         let listing =
             fs::list_dir(
@@ -396,6 +450,62 @@ impl Explorer {
         );
 
         self.sort();
+    }
+
+    /// Build the list of volumes the user can open.
+    fn refresh_drives(
+        &mut self,
+    ) {
+        self.mounted = true;
+
+        self.add_drive(
+            Drive::Ram,
+        );
+
+        // Asking the filesystem for the USB root is also how the
+        // application learns whether a USB volume was mounted: the
+        // kernel reports an error when there is none.
+        if fs::list_dir(
+            b"USB:",
+            &mut self.list_buffer,
+        )
+        .is_some()
+        {
+            self.add_drive(
+                Drive::Usb,
+            );
+        }
+    }
+
+    /// Append one volume to the drive list.
+    fn add_drive(
+        &mut self,
+        drive: Drive,
+    ) {
+        if self.entry_count >= MAX_ENTRIES {
+            return;
+        }
+
+        let entry =
+            &mut self.entries[self.entry_count];
+
+        *entry =
+            EMPTY_ENTRY;
+
+        entry.name_length =
+            copy(
+                drive.label().as_bytes(),
+                &mut entry.name,
+            );
+
+        entry.is_directory =
+            true;
+
+        entry.drive =
+            Some(drive);
+
+        self.entry_count +=
+            1;
     }
 
     /// Parse "name<TAB>size<LF>" lines into entries.
@@ -584,6 +694,36 @@ impl Explorer {
             return;
         }
 
+        // ----------------------------------------------------
+        // The drive list: open the volume the user picked.
+        // ----------------------------------------------------
+
+        if self.drive.is_none() {
+            let Some(drive) =
+                self.entries[index].drive
+            else {
+                return;
+            };
+
+            self.drive =
+                Some(drive);
+
+            let prefix =
+                drive.prefix();
+
+            self.path[..prefix.len()]
+                .copy_from_slice(
+                    prefix,
+                );
+
+            self.path_length =
+                prefix.len();
+
+            self.refresh();
+
+            return;
+        }
+
         if !self.entries[index].is_directory {
             self.selected =
                 index;
@@ -632,11 +772,29 @@ impl Explorer {
         self.refresh();
     }
 
-    /// Return to the parent directory.
+    /// Return to the parent directory, or to the drive list when
+    /// the volume root is already showing.
     fn go_up(
         &mut self,
     ) {
-        if self.path_length == 0 {
+        let Some(drive) =
+            self.drive
+        else {
+            return;
+        };
+
+        let base =
+            drive.prefix().len();
+
+        if self.path_length <= base {
+            self.drive =
+                None;
+
+            self.path_length =
+                0;
+
+            self.refresh();
+
             return;
         }
 
@@ -647,14 +805,14 @@ impl Explorer {
             length -= 1;
         }
 
-        while length > 0
+        while length > base
             && self.path[length - 1] != b'/'
         {
             length -= 1;
         }
 
         self.path_length =
-            length;
+            length.max(base);
 
         self.refresh();
     }
@@ -812,7 +970,7 @@ impl Explorer {
             window,
             UP_RECT,
             "Up",
-            self.path_length > 0,
+            self.drive.is_some(),
         );
 
         window.fill_rect(
@@ -891,7 +1049,7 @@ impl Explorer {
             let mut length =
                 entry.name_length;
 
-            if entry.is_directory {
+            if entry.is_directory && entry.drive.is_none() {
                 label[length] = b'/';
 
                 length += 1;
@@ -961,7 +1119,11 @@ impl Explorer {
             [0u8; 64];
 
         let length =
-            if !self.mounted && self.path_length == 0 {
+            if self.drive.is_none() {
+                self.drive_label(
+                    &mut footer,
+                )
+            } else if !self.mounted && self.path_length == 0 {
                 copy(
                     b"No FAT volume mounted.",
                     &mut footer,
@@ -1019,28 +1181,74 @@ impl Explorer {
         let mut bytes =
             [0u8; PATH_CAPACITY + 1];
 
-        bytes[0] =
-            b'/';
+        let Some(drive) =
+            self.drive
+        else {
+            return Label {
+                bytes,
+                length:
+                    copy(
+                        b"Drives",
+                        &mut bytes,
+                    ),
+            };
+        };
 
         let mut length =
-            1;
+            copy(
+                drive.label().as_bytes(),
+                &mut bytes,
+            );
 
-        for offset in 0..self.path_length {
-            bytes[length] =
-                self.path[offset];
+        length +=
+            copy(
+                b":/",
+                &mut bytes[length..],
+            );
 
-            length += 1;
+        let base =
+            drive.prefix().len();
 
+        for offset in base..self.path_length {
             // Keep the path on one line of a 700 pixel window.
             if length == 60 {
                 break;
             }
+
+            bytes[length] =
+                self.path[offset];
+
+            length += 1;
         }
 
         Label {
             bytes,
             length,
         }
+    }
+
+    /// Footer part of the drive list: "2 drives".
+    fn drive_label(
+        &mut self,
+        output: &mut [u8; 64],
+    ) -> usize {
+        let mut length =
+            format_u64(
+                self.entry_count as u64,
+                output,
+            );
+
+        length +=
+            copy(
+                if self.entry_count == 1 {
+                    b" drive"
+                } else {
+                    b" drives"
+                },
+                &mut output[length..],
+            );
+
+        length
     }
 
     fn entry_label(
@@ -1118,7 +1326,11 @@ impl Explorer {
             window.draw_string(
                 inside_x,
                 inside_y,
-                "Select a file to preview.",
+                if self.drive.is_none() {
+                    "Select a drive to browse."
+                } else {
+                    "Select a file to preview."
+                },
                 1,
             );
 

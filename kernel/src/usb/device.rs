@@ -21,6 +21,7 @@ use crate::serial;
 use crate::usb::dma::DmaBuffer;
 use crate::usb::hid::{self, HidDevice};
 use crate::usb::hub;
+use crate::usb::msc::{self, MscDevice};
 use crate::usb::xhci::{DeviceLocation, Error, TtInfo, Xhci};
 
 /// Deepest hub chain the enumerator follows (USB allows five tiers).
@@ -65,6 +66,7 @@ pub fn setup(request_type: u8, request: u8, value: u16, index: u16, length: u16)
 /// attachment consumed (a hub owns one slot, each child owns another).
 pub struct Enumerated {
     pub devices: Vec<HidDevice>,
+    pub storage: Vec<MscDevice>,
     pub slots: Vec<u8>,
     pub is_hub: bool,
 }
@@ -73,9 +75,15 @@ impl Enumerated {
     fn empty() -> Self {
         Self {
             devices: Vec::new(),
+            storage: Vec::new(),
             slots: Vec::new(),
             is_hub: false,
         }
+    }
+
+    /// True when neither a HID interface nor a storage drive came up.
+    pub fn is_empty(&self) -> bool {
+        self.devices.is_empty() && self.storage.is_empty()
     }
 }
 
@@ -272,6 +280,7 @@ pub fn attach_slot(
     if hub {
         let mut result = Enumerated {
             devices: Vec::new(),
+            storage: Vec::new(),
             slots: vec![slot],
             is_hub: true,
         };
@@ -291,8 +300,11 @@ pub fn attach_slot(
         configuration_value,
     );
 
+    let storage = msc::enumerate(xhci, slot, location, &configuration);
+
     Some(Enumerated {
         devices,
+        storage,
         slots: vec![slot],
         is_hub: false,
     })
