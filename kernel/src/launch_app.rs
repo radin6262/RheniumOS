@@ -166,6 +166,13 @@ pub fn spawn_request(
                     crate::desktop::CONTROL_PANEL_ELF,
                 )
             }
+
+            crate::wm::compositor::LaunchRequest::SystemInfo => {
+                (
+                    "System Info",
+                    crate::desktop::SYSTEM_INFO_ELF,
+                )
+            }
         };
 
     crate::serial::write_str(

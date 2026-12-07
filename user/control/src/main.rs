@@ -25,7 +25,7 @@
 use core::cell::UnsafeCell;
 use core::panic::PanicInfo;
 
-use rhenium_sdk::{
+use rhenium_abi::{
     syscalls,
     ui::{
         font,
@@ -584,30 +584,12 @@ pub extern "C" fn _start() -> ! {
     // Blocking on the keyboard would stop the buttons from being
     // polled, so this loop yields between hit tests instead.
 
-    syscalls::stdout("Control Panel: LOOP_A\n");
-
-    let mut ticks: u64 = 0;
-
     loop {
         let mut changed = false;
-
-        ticks += 1;
-
-        if ticks == 1 {
-            syscalls::stdout("Control Panel: LOOP_B\n");
-        }
-
-        if ticks % 20_000 == 0 {
-            syscalls::stdout("Control Panel: LOOP_N\n");
-        }
 
         if let Some((origin_x, origin_y)) =
             syscalls::window_origin(window.id())
         {
-            if ticks <= 2 {
-                syscalls::stdout("Control Panel: LOOP_C\n");
-            }
-
             let clicked = |rect: (
                 usize,
                 usize,
@@ -626,20 +608,12 @@ pub extern "C" fn _start() -> ! {
 
             match state.page {
                 Page::Home => {
-                    if ticks <= 2 {
-                        syscalls::stdout("CP home\n");
-                    }
-
                     let hit = clicked((
                         BUTTON_X,
                         BUTTON_Y,
                         BUTTON_WIDTH,
                         BUTTON_HEIGHT,
                     ));
-
-                    if ticks <= 2 {
-                        syscalls::stdout("CP home done\n");
-                    }
 
                     if hit {
                         state.page = Page::Fonts;
@@ -688,12 +662,6 @@ pub extern "C" fn _start() -> ! {
                     }
                 }
             }
-        } else if ticks <= 2 {
-            syscalls::stdout("Control Panel: LOOP_NONE\n");
-        }
-
-        if ticks <= 2 {
-            syscalls::stdout("Control Panel: LOOP_D\n");
         }
 
         if changed {

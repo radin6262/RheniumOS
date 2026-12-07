@@ -1,0 +1,25 @@
+[package]
+name = "rhenium-abi"
+version = "0.1.0"
+edition = "2024"
+description = "Rhenium ABI: the userspace interface for RheniumOS applications"
+license = "MIT"
+repository = "https://github.com/radin6262/RheniumOs"
+
+[workspace]
+
+[lib]
+crate-type = ["rlib"]
+
+[dependencies]
+ttf-parser = {
+    version = "0.25.1",
+    default-features = false,
+    features = ["no-std-float"],
+}
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"

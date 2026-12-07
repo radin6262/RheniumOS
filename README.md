@@ -29,7 +29,8 @@ The installer will write the image to your USB drive and verify it when finished
 - Cooperative process scheduler
 - Framebuffer graphics, window manager and compositor
 - Shared memory window buffers for efficient rendering
-- Windows 2k inspired desktop
+- Windows 2000 inspired desktop: teal wallpaper, taskbar with Start menu, beveled window frames
+- Text rasterized in Ring 3 from the TrueType faces on the boot volume
 - PS/2 keyboard and mouse support
 - Custom xHCI USB host controller driver
 - USB HID keyboards, mice and tablets
@@ -38,29 +39,53 @@ The installer will write the image to your USB drive and verify it when finished
 - Composite HID and non-boot HID report parsing
 - FAT16 RAM disk, read/write from Ring 3, and a built-in file explorer
 - Saving in the desktop apps: Notepad writes to the volume and Tetris keeps a high score
-- PNG picture decoding: a small streaming DEFLATE decoder in the SDK, used by the Pictures app
+- PNG picture decoding: a small streaming DEFLATE decoder in the ABI, used by the Pictures app
 - `makeusb`, a graphical USB installer for rhenium img files.
-
-
 
 ## Desktop
 
-The desktop features a gradient wallpaper, translucent menu bar, rounded windows, drop shadows and a right-aligned dock.
+The desktop follows the Windows 2000 style: a flat teal wallpaper, a taskbar with the Start button, one button per open window, a Files shortcut and a clock. Windows have beveled frames with a title bar, minimize, maximize and close controls.
 
-Applications draw directly into shared window buffers mapped into their address spaces. Rectangle rendering requires no system calls; text rendering is handled by the kernel.
+Applications are separate `no_std` Ring 3 binaries in `user/`. Each one gets its window's pixel buffer mapped into its address space, so rectangles and text are written without a system call. Text is rasterized in userspace by the Rhenium ABI, reading the font files from the boot volume. The kernel's own rasterizer is only used for the desktop chrome: window title bars, the taskbar, the Start menu and the boot screen.
+
+### Fonts
+
+The available faces live on the RAM disk as `FONTS/*.TTF`. `FONT.CFG` stores the selected path and defaults to `FONTS/CASCADIA.TTF`. Open **Start > Control Panel**, then **Fonts**, and click a face to make it the system font: the choice is written to `FONT.CFG` at once and every application started afterwards uses it. Applications that are already open keep the face they started with until they are restarted.
+
+### Control Panel
+
+The Control Panel opens on a home page with a **Fonts** category. Its font window lists the faces found in `FONTS/`, marks the active one, previews it and writes the selection to the RAM disk.
+
+### System Info
+
+**Start > System Info** opens a small read-only panel with the operating system's name, version and build.
 
 ### Pictures
 
-Start > Pictures opens a PNG viewer for the files in the boot volume's `PICTURES/` directory. The SDK decodes the PNG (8-bit grayscale, RGB, grayscale+alpha or RGBA, and 1/2/4/8-bit indexed palettes, non-interlaced) one scanline at a time, so a picture is scaled straight into the window without a full-size intermediate copy. Small pictures are enlarged by an integer factor; pictures larger than the window are reduced to fit instead of being clipped. `N` or the right arrow shows the next picture, `P` or the left arrow the previous one. Files it cannot decode (another image format, a 16-bit or interlaced PNG, a damaged file, or one larger than 1 MiB) are named on screen instead of leaving a blank window. Drop extra PNGs into `files/PICTURES/` and rebuild to add them to the volume.
+Start > Pictures opens a PNG viewer for the files in the boot volume's `PICTURES/` directory. The ABI decodes the PNG (8-bit grayscale, RGB, grayscale+alpha or RGBA, and 1/2/4/8-bit indexed palettes, non-interlaced) one scanline at a time, so a picture is scaled straight into the window without a full-size intermediate copy. Small pictures are enlarged by an integer factor; pictures larger than the window are reduced to fit instead of being clipped. `N` or the right arrow shows the next picture, `P` or the left arrow the previous one. Files it cannot decode (another image format, a 16-bit or interlaced PNG, a damaged file, or one larger than 1 MiB) are named on screen instead of leaving a blank window. Drop extra PNGs into `files/PICTURES/` and rebuild to add them to the volume.
 
 ### Saving files
 
-The boot volume is mounted read-write, so applications can keep data with `SYS_FS_WRITE` (wrapped as `rhenium_sdk::syscalls::fs_write`). It creates a file or replaces its contents, and `fs_read` reads it back.
+The boot volume is mounted read-write, so applications can keep data with `SYS_FS_WRITE` (wrapped as `rhenium_abi::syscalls::fs_write`). It creates a file or replaces its contents, and `fs_read` reads it back.
 
 - **Notepad** writes the page to `NOTES.TXT` through the **Save** button in its status bar and loads that file again the next time it starts.
 - **Tetris** keeps `HIGH` in its sidebar and writes the best score to `TETRIS.HI` when a game ends above it, so the score is still there after closing and reopening the game.
 
 The volume lives in the ramdisk, so saved data survives until the machine is switched off, and a rebuild regenerates the volume from `files/`.
+
+## Rhenium ABI
+
+The userspace interface ships inside this repository in `abi/` (formerly the separate RustySDK repository), so a checkout always carries the ABI that matches the kernel's syscalls.
+
+- `abi/src/syscalls` - the `int 0x80` wrappers
+- `abi/src/ui` - windows, shared buffers, colours and the userspace TrueType rasterizer
+- `abi/src/image` - the streaming PNG decoder
+
+Applications depend on it by path:
+
+```toml
+rhenium-abi = { path = "../../../abi" }
+```
 
 ## Tests
 
@@ -79,11 +104,14 @@ Add `--keep` to `shm-test.mjs` to preserve screendumps.
 
 Requires nightly Rust and QEMU.
 
+Build the applications first (the kernel embeds their ELFs), then build and run the image:
+
 ```powershell
+.\apps.ps1
 .\run.ps1
 ```
 
-The second command builds the image and flashes physical drive 1.
+`makeusb` is the graphical way to write a built image to a USB drive.
 
 ## USB Implementation
 

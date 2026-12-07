@@ -20,7 +20,7 @@ Write-Host ""
 # so it must exist before `cargo build`.
 # ============================================================
 
-Write-Host "[1/7] Building File Explorer..."
+Write-Host "[1/8] Building File Explorer..."
 Write-Host ""
 
 & powershell `
@@ -32,14 +32,14 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 Write-Host ""
-Write-Host "[1/7] File Explorer build complete."
+Write-Host "[1/8] File Explorer build complete."
 Write-Host ""
 
 # ============================================================
 # Build Terminal second
 # ============================================================
 
-Write-Host "[2/7] Building Terminal..."
+Write-Host "[2/8] Building Terminal..."
 Write-Host ""
 
 & powershell `
@@ -51,14 +51,14 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 Write-Host ""
-Write-Host "[2/7] Terminal build complete."
+Write-Host "[2/8] Terminal build complete."
 Write-Host ""
 
 # ============================================================
 # Build Launcher third
 # ============================================================
 
-Write-Host "[3/7] Building Launcher..."
+Write-Host "[3/8] Building Launcher..."
 Write-Host ""
 
 & powershell `
@@ -79,7 +79,7 @@ Write-Host ""
 #     include_bytes!("../../user/notepad/Notepad")
 # ============================================================
 
-Write-Host "[4/7] Building Notepad..."
+Write-Host "[4/8] Building Notepad..."
 Write-Host ""
 
 & powershell `
@@ -100,7 +100,7 @@ Write-Host ""
 #     include_bytes!("../../user/tetris/Tetris")
 # ============================================================
 
-Write-Host "[5/7] Building Tetris..."
+Write-Host "[5/8] Building Tetris..."
 Write-Host ""
 
 & powershell `
@@ -119,7 +119,7 @@ if ($LASTEXITCODE -ne 0) {
 #     include_bytes!("../../user/pictures/Pictures")
 # ============================================================
 
-Write-Host "[6/7] Building Pictures..."
+Write-Host "[6/8] Building Pictures..."
 Write-Host ""
 
 & powershell `
@@ -140,7 +140,7 @@ Write-Host ""
 #     include_bytes!("../../user/control/ControlPanel")
 # ============================================================
 
-Write-Host "[7/7] Building Control Panel..."
+Write-Host "[7/8] Building Control Panel..."
 Write-Host ""
 
 & powershell `
@@ -152,7 +152,30 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 Write-Host ""
-Write-Host "[7/7] Control Panel build complete."
+Write-Host "[7/8] Control Panel build complete."
+Write-Host ""
+
+# ============================================================
+# Build System Info eighth
+#
+# The kernel embeds it as well:
+#
+#     include_bytes!("../../user/sysinfo/SystemInfo")
+# ============================================================
+
+Write-Host "[8/8] Building System Info..."
+Write-Host ""
+
+& powershell `
+    -ExecutionPolicy Bypass `
+    -File (Join-Path $ProjectRoot "user\sysinfo\build.ps1")
+
+if ($LASTEXITCODE -ne 0) {
+    throw "System Info build failed"
+}
+
+Write-Host ""
+Write-Host "[8/8] System Info build complete."
 Write-Host ""
 Write-Host "========================================"
 Write-Host " Userspace build complete!"
@@ -178,4 +201,7 @@ Write-Host "  $ProjectRoot\user\pictures\Pictures"
 Write-Host ""
 Write-Host "Control Panel:"
 Write-Host "  $ProjectRoot\user\control\ControlPanel"
+Write-Host ""
+Write-Host "System Info:"
+Write-Host "  $ProjectRoot\user\sysinfo\SystemInfo"
 Write-Host ""

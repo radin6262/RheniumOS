@@ -137,13 +137,14 @@ const FOLDER_LIGHT: u32 = 0xFFE9A3;
 const FOLDER_DARK: u32 = 0x8A6D00;
 
 /// Programs listed in the Start menu, top to bottom.
-pub const START_MENU_ITEMS: [&str; 6] = [
+pub const START_MENU_ITEMS: [&str; 7] = [
     "Terminal",
     "File Explorer",
     "Notepad",
     "Tetris",
     "Pictures",
     "Control Panel",
+    "System Info",
 ];
 
 // ============================================================
@@ -1730,8 +1731,85 @@ fn draw_menu_icon(
 
         4 => draw_pictures_icon(surface, x, y),
 
-        _ => draw_control_panel_icon(surface, x, y),
+        5 => draw_control_panel_icon(surface, x, y),
+
+        _ => draw_system_info_icon(surface, x, y),
     }
+}
+
+/// A monitor showing an information mark, standing in for the
+/// System Info application.
+fn draw_system_info_icon(
+    surface: &mut Surface,
+    x: i64,
+    y: i64,
+) {
+    // Monitor body.
+    surface.rect(
+        x + 1,
+        y + 2,
+        24,
+        18,
+        0xD8D8E4,
+        0xFF,
+    );
+
+    draw_bevel(
+        surface,
+        x + 1,
+        y + 2,
+        24,
+        18,
+        true,
+    );
+
+    // Screen.
+    surface.rect(
+        x + 4,
+        y + 5,
+        18,
+        11,
+        0x1C3A78,
+        0xFF,
+    );
+
+    // Information mark: dot over a stem.
+    surface.rect(
+        x + 12,
+        y + 7,
+        2,
+        2,
+        0xFFFFFF,
+        0xFF,
+    );
+
+    surface.rect(
+        x + 12,
+        y + 10,
+        2,
+        4,
+        0xFFFFFF,
+        0xFF,
+    );
+
+    // Stand.
+    surface.rect(
+        x + 9,
+        y + 20,
+        8,
+        2,
+        0x9090A0,
+        0xFF,
+    );
+
+    surface.rect(
+        x + 6,
+        y + 22,
+        14,
+        2,
+        0xD8D8E4,
+        0xFF,
+    );
 }
 
 /// A small display panel with a title strip, colour swatches and a

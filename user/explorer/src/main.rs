@@ -35,7 +35,7 @@ use core::cell::UnsafeCell;
 use core::panic::PanicInfo;
 use core::sync::atomic::{AtomicI32, Ordering};
 
-use rhenium_sdk::{
+use rhenium_abi::{
     syscalls,
     ui::{
         Color,

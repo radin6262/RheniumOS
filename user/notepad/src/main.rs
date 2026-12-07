@@ -28,9 +28,10 @@
 use core::cell::UnsafeCell;
 use core::panic::PanicInfo;
 
-use rhenium_sdk::{
+use rhenium_abi::{
     syscalls,
     ui::{
+        font,
         Color,
         Dimensions,
         Position,
@@ -60,9 +61,15 @@ const TEXT_Y: usize = 10;
 
 const LINE_HEIGHT: usize = 16;
 
-const CHAR_WIDTH: usize = 8;
+/// Pixel size of the shared text face, matching
+/// `Window::draw_string`'s scale 1.
+const FONT_PIXEL_SIZE: f32 = 16.0;
 
-const COLUMNS: usize = (WIDTH - TEXT_X * 2) / CHAR_WIDTH;
+/// Width available to one display row.
+const TEXT_WIDTH: usize = WIDTH - TEXT_X * 2;
+
+/// A display row holds at most one byte per pixel.
+const MAX_ROW: usize = TEXT_WIDTH;
 
 const STATUS_HEIGHT: usize = 22;
 
@@ -227,18 +234,36 @@ static STATE: State =
 // ============================================================
 //
 // The text is one byte buffer with '\n' between lines. Rows here
-// are display rows: a long line is cut into COLUMNS wide pieces, so
-// rows and lines differ once a line wraps.
+// are display rows: a long line is cut into pieces that fit the
+// window, using the width of the glyphs in the selected face. Rows
+// and lines differ once a line wraps.
 
-/// Copy display row `wanted` into `out` and return its length.
-///
-/// Returns `None` when the text has fewer rows.
-fn layout_row(
+/// Pen advance of one byte, matching the userspace rasterizer's
+/// per-glyph movement in `Window::draw_string`.
+fn glyph_advance(
+    byte: u8,
+) -> usize {
+    let advance = font::advance(
+        byte as char,
+        FONT_PIXEL_SIZE,
+    );
+
+    // A character the face has no glyph for is drawn with half an
+    // em of advance by the rasterizer; the caret follows suit.
+    if advance <= 0.0 {
+        (FONT_PIXEL_SIZE / 2.0) as usize
+    } else {
+        advance as usize
+    }
+}
+
+/// Byte range of display row `wanted`, or `None` when the text has
+/// fewer rows.
+fn row_range(
     text: &[u8],
     length: usize,
     wanted: usize,
-    out: &mut [u8; COLUMNS],
-) -> Option<usize> {
+) -> Option<(usize, usize)> {
     let mut row = 0usize;
 
     let mut line_start = 0usize;
@@ -255,20 +280,29 @@ fn layout_row(
         let mut piece_start = line_start;
 
         loop {
-            let piece_end =
-                piece_start
-                    .saturating_add(COLUMNS)
-                    .min(line_end);
+            let mut piece_end = piece_start;
+
+            let mut width = 0usize;
+
+            while piece_end < line_end {
+                let advance =
+                    glyph_advance(text[piece_end]);
+
+                // Always keep at least one glyph, even when it is
+                // wider than the window on its own.
+                if piece_end > piece_start
+                    && width + advance > TEXT_WIDTH
+                {
+                    break;
+                }
+
+                width += advance;
+
+                piece_end += 1;
+            }
 
             if row == wanted {
-                let count =
-                    piece_end - piece_start;
-
-                out[..count].copy_from_slice(
-                    &text[piece_start..piece_end],
-                );
-
-                return Some(count);
+                return Some((piece_start, piece_end));
             }
 
             row += 1;
@@ -288,37 +322,42 @@ fn layout_row(
     }
 }
 
+/// Copy display row `wanted` into `out` and return its length.
+///
+/// Returns `None` when the text has fewer rows.
+fn layout_row(
+    text: &[u8],
+    length: usize,
+    wanted: usize,
+    out: &mut [u8; MAX_ROW],
+) -> Option<usize> {
+    let (start, end) = row_range(
+        text,
+        length,
+        wanted,
+    )?;
+
+    let count = (end - start).min(MAX_ROW);
+
+    out[..count].copy_from_slice(
+        &text[start..start + count],
+    );
+
+    Some(count)
+}
+
 /// Total number of display rows, including the row the caret sits on.
 fn row_count(
     text: &[u8],
     length: usize,
 ) -> usize {
-    let mut rows = 1usize;
+    let mut rows = 0usize;
 
-    let mut columns = 0usize;
-
-    for &byte in &text[..length] {
-        if byte == b'\n' {
-            rows += 1;
-
-            columns = 0;
-        } else {
-            columns += 1;
-
-            if columns == COLUMNS {
-                rows += 1;
-
-                columns = 0;
-            }
-        }
+    while row_range(text, length, rows).is_some() {
+        rows += 1;
     }
 
-    if columns == 0 && length > 0 {
-        // The caret sits on the empty row after a wrapped line or a
-        // newline, which `rows` already counts.
-    }
-
-    rows
+    rows.max(1)
 }
 
 /// Display row and column of the caret, which is always at the end.
@@ -328,25 +367,17 @@ fn caret_position(
 ) -> (usize, usize) {
     let mut row = 0usize;
 
-    let mut column = 0usize;
+    let mut caret = (0usize, 0usize);
 
-    for &byte in &text[..length] {
-        if byte == b'\n' {
-            row += 1;
+    while let Some((start, end)) =
+        row_range(text, length, row)
+    {
+        caret = (row, end - start);
 
-            column = 0;
-        } else {
-            column += 1;
-
-            if column == COLUMNS {
-                row += 1;
-
-                column = 0;
-            }
-        }
+        row += 1;
     }
 
-    (row, column)
+    caret
 }
 
 // ============================================================
@@ -375,7 +406,7 @@ fn draw(
     let scroll =
         rows.saturating_sub(VISIBLE_ROWS);
 
-    let mut buffer = [0u8; COLUMNS];
+    let mut buffer = [0u8; MAX_ROW];
 
     for visible in 0..VISIBLE_ROWS {
         let Some(count) =
@@ -408,8 +439,26 @@ fn draw(
     // --------------------------------------------------------
 
     if caret_row >= scroll {
+        // The caret sits after the last glyph of its row, so its
+        // position comes from the same advances the rasterizer used.
+        let mut caret_x = TEXT_X;
+
+        if let Some((start, end)) =
+            row_range(
+                &editor.text,
+                editor.length,
+                caret_row,
+            )
+        {
+            let stop = end.min(start + caret_column);
+
+            for &byte in &editor.text[start..stop] {
+                caret_x += glyph_advance(byte);
+            }
+        }
+
         window.fill_rect(
-            TEXT_X + caret_column * CHAR_WIDTH,
+            caret_x,
             TEXT_Y + (caret_row - scroll) * LINE_HEIGHT,
             2,
             LINE_HEIGHT - 3,
