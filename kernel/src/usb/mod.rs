@@ -24,6 +24,7 @@ pub mod dma;
 pub mod hid;
 pub mod hub;
 pub mod keyboard;
+pub mod msc;
 pub mod pci;
 pub mod report;
 pub mod xhci;
@@ -36,6 +37,7 @@ use spin::Mutex;
 use crate::serial;
 
 use hid::{HidDevice, HidKind};
+use msc::MscDevice;
 use xhci::trb::{Trb, TRB_PORT_STATUS_CHANGE, TRB_TRANSFER_EVENT};
 use xhci::Xhci;
 
@@ -47,6 +49,7 @@ use xhci::Xhci;
 struct ControllerState {
     xhci: Xhci,
     devices: Vec<HidDevice>,
+    storage: Vec<MscDevice>,
     /// Every slot owned by this controller, with the root port it belongs to.
     slots: Vec<(u8, u8)>,
     /// Ports whose status changed and that need to be re-examined.
@@ -73,7 +76,7 @@ pub fn init() {
         return;
     };
 
-    let (keyboards, mice, controllers) = state.counts();
+            let (keyboards, mice, storage, controllers) = state.counts();
 
     state.refresh_presence();
 
@@ -84,6 +87,8 @@ pub fn init() {
     serial::write_usize(keyboards);
     serial::write_str(" mice=");
     serial::write_usize(mice);
+    serial::write_str(" storage=");
+    serial::write_usize(storage);
     serial::write_str(" controllers=");
     serial::write_usize(controllers);
     serial::write_str("\n");
@@ -152,6 +157,85 @@ pub fn poll() {
     }
 }
 
+// ============================================================
+// Storage access
+// ============================================================
+//
+// The filesystem driver reaches the first mass storage drive through these
+// helpers. They take the USB lock for the duration of the transfer, so the
+// polled driver and a sector read never interleave on the same rings.
+
+/// True once at least one mass storage drive is attached.
+pub fn storage_present() -> bool {
+    let guard = USB_STATE.lock();
+
+    guard
+        .as_ref()
+        .map(|state| state.controllers.iter().any(|c| !c.storage.is_empty()))
+        .unwrap_or(false)
+}
+
+/// Number of 512-byte blocks on the first storage drive.
+pub fn storage_blocks() -> Option<u64> {
+    let guard = USB_STATE.lock();
+
+    let state = guard.as_ref()?;
+
+    for controller in state.controllers.iter() {
+        if let Some(device) = controller.storage.first() {
+            return Some(device.block_count);
+        }
+    }
+
+    None
+}
+
+/// Read `count` 512-byte blocks starting at `lba` into `out`.
+pub fn read_sectors(lba: u64, count: usize, out: &mut [u8]) -> bool {
+    if out.len() < count * msc::BLOCK_SIZE {
+        return false;
+    }
+
+    let mut guard = USB_STATE.lock();
+
+    let Some(state) = guard.as_mut() else {
+        return false;
+    };
+
+    for controller in state.controllers.iter_mut() {
+        let ControllerState { xhci, storage, .. } = controller;
+
+        if let Some(device) = storage.first_mut() {
+            return device.read_blocks(xhci, lba, count, out).is_ok();
+        }
+    }
+
+    false
+}
+
+/// Write whole 512-byte blocks starting at `lba` from `data`.
+pub fn write_sectors(lba: u64, data: &[u8]) -> bool {
+    if data.is_empty() || data.len() % msc::BLOCK_SIZE != 0 {
+        return false;
+    }
+
+    let mut guard = USB_STATE.lock();
+
+    let Some(state) = guard.as_mut() else {
+        return false;
+    };
+
+    for controller in state.controllers.iter_mut() {
+        let ControllerState { xhci, storage, .. } = controller;
+
+        if let Some(device) = storage.first_mut() {
+            return device.write_blocks(xhci, lba, data).is_ok();
+        }
+    }
+
+    false
+}
+
 impl UsbState {
     fn poll(&mut self) {
         for controller in self.controllers.iter_mut() {
@@ -162,9 +246,10 @@ impl UsbState {
         self.refresh_presence();
     }
 
-    fn counts(&self) -> (usize, usize, usize) {
+    fn counts(&self) -> (usize, usize, usize, usize) {
         let mut keyboards = 0;
         let mut mice = 0;
+        let mut storage = 0;
 
         for controller in self.controllers.iter() {
             for device in controller.devices.iter() {
@@ -173,9 +258,11 @@ impl UsbState {
                     HidKind::Mouse => mice += 1,
                 }
             }
+
+            storage += controller.storage.len();
         }
 
-        (keyboards, mice, self.controllers.len())
+        (keyboards, mice, storage, self.controllers.len())
     }
 
     fn refresh_presence(&self) {
@@ -205,6 +292,7 @@ impl ControllerState {
         let mut state = Self {
             xhci,
             devices: Vec::new(),
+            storage: Vec::new(),
             slots: Vec::new(),
             rescan: [false; 256],
         };
@@ -259,7 +347,7 @@ impl ControllerState {
     /// Record slots and HID interfaces, or release a slot whose device this
     /// driver cannot use (for example a storage stick).
     fn register(&mut self, result: device::Enumerated, port: u8) {
-        if !result.is_hub && result.devices.is_empty() {
+        if !result.is_hub && result.is_empty() {
             for slot in result.slots {
                 self.xhci.disable_slot(slot);
             }
@@ -272,6 +360,7 @@ impl ControllerState {
         }
 
         self.devices.extend(result.devices);
+        self.storage.extend(result.storage);
     }
 
     fn poll(&mut self) {
@@ -379,6 +468,7 @@ impl ControllerState {
         }
 
         self.devices.retain(|device| device.port != port);
+        self.storage.retain(|device| device.port != port);
 
         // Children were allocated after their hub, so disable in reverse
         // order: endpoints first, hub slot last.

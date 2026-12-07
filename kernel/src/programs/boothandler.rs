@@ -267,6 +267,13 @@ pub fn run_boot_sequence(boot_info: &'static mut BootInfo) {
 
     serial::write_str("BOOT: USB initialization complete\n");
 
+    // A USB mass storage drive carries its own FAT volume; mount it so it can
+    // be reached through the filesystem syscalls as USB:/
+    if !crate::fs::mount_usb() {
+        serial::write_str("BOOT: no USB volume to mount\n");
+    }
+
+
     boot_progress(boot_info, 88);
 
     serial::write_str("BOOT: init interrupts\n");
