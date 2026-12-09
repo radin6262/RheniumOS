@@ -173,6 +173,20 @@ pub fn spawn_request(
                     crate::desktop::SYSTEM_INFO_ELF,
                 )
             }
+
+            crate::wm::compositor::LaunchRequest::UsbDebug => {
+                (
+                    "USB Debug",
+                    crate::desktop::USB_DEBUG_ELF,
+                )
+            }
+
+            crate::wm::compositor::LaunchRequest::BootLog => {
+                (
+                    "Boot Log",
+                    crate::desktop::BOOT_LOG_ELF,
+                )
+            }
         };
 
     crate::serial::write_str(

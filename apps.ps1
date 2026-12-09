@@ -20,7 +20,7 @@ Write-Host ""
 # so it must exist before `cargo build`.
 # ============================================================
 
-Write-Host "[1/8] Building File Explorer..."
+Write-Host "[1/10] Building File Explorer..."
 Write-Host ""
 
 & powershell `
@@ -32,14 +32,14 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 Write-Host ""
-Write-Host "[1/8] File Explorer build complete."
+Write-Host "[1/10] File Explorer build complete."
 Write-Host ""
 
 # ============================================================
 # Build Terminal second
 # ============================================================
 
-Write-Host "[2/8] Building Terminal..."
+Write-Host "[2/10] Building Terminal..."
 Write-Host ""
 
 & powershell `
@@ -51,14 +51,14 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 Write-Host ""
-Write-Host "[2/8] Terminal build complete."
+Write-Host "[2/10] Terminal build complete."
 Write-Host ""
 
 # ============================================================
 # Build Launcher third
 # ============================================================
 
-Write-Host "[3/8] Building Launcher..."
+Write-Host "[3/10] Building Launcher..."
 Write-Host ""
 
 & powershell `
@@ -79,7 +79,7 @@ Write-Host ""
 #     include_bytes!("../../user/notepad/Notepad")
 # ============================================================
 
-Write-Host "[4/8] Building Notepad..."
+Write-Host "[4/10] Building Notepad..."
 Write-Host ""
 
 & powershell `
@@ -100,7 +100,7 @@ Write-Host ""
 #     include_bytes!("../../user/tetris/Tetris")
 # ============================================================
 
-Write-Host "[5/8] Building Tetris..."
+Write-Host "[5/10] Building Tetris..."
 Write-Host ""
 
 & powershell `
@@ -119,7 +119,7 @@ if ($LASTEXITCODE -ne 0) {
 #     include_bytes!("../../user/pictures/Pictures")
 # ============================================================
 
-Write-Host "[6/8] Building Pictures..."
+Write-Host "[6/10] Building Pictures..."
 Write-Host ""
 
 & powershell `
@@ -140,7 +140,7 @@ Write-Host ""
 #     include_bytes!("../../user/control/ControlPanel")
 # ============================================================
 
-Write-Host "[7/8] Building Control Panel..."
+Write-Host "[7/10] Building Control Panel..."
 Write-Host ""
 
 & powershell `
@@ -152,7 +152,7 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 Write-Host ""
-Write-Host "[7/8] Control Panel build complete."
+Write-Host "[7/10] Control Panel build complete."
 Write-Host ""
 
 # ============================================================
@@ -163,7 +163,7 @@ Write-Host ""
 #     include_bytes!("../../user/sysinfo/SystemInfo")
 # ============================================================
 
-Write-Host "[8/8] Building System Info..."
+Write-Host "[8/10] Building System Info..."
 Write-Host ""
 
 & powershell `
@@ -175,7 +175,53 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 Write-Host ""
-Write-Host "[8/8] System Info build complete."
+Write-Host "[8/10] System Info build complete."
+Write-Host ""
+
+# ============================================================
+# Build USB Debug ninth
+#
+# The kernel embeds it as well:
+#
+#     include_bytes!("../../user/usbdebug/UsbDebug")
+# ============================================================
+
+Write-Host "[9/10] Building USB Debug..."
+Write-Host ""
+
+& powershell `
+    -ExecutionPolicy Bypass `
+    -File (Join-Path $ProjectRoot "user\usbdebug\build.ps1")
+
+if ($LASTEXITCODE -ne 0) {
+    throw "USB Debug build failed"
+}
+
+Write-Host ""
+Write-Host "[9/10] USB Debug build complete."
+Write-Host ""
+
+# ============================================================
+# Build Boot Log tenth
+#
+# The kernel embeds it as well:
+#
+#     include_bytes!("../../user/bootlog/BootLog")
+# ============================================================
+
+Write-Host "[10/10] Building Boot Log..."
+Write-Host ""
+
+& powershell `
+    -ExecutionPolicy Bypass `
+    -File (Join-Path $ProjectRoot "user\bootlog\build.ps1")
+
+if ($LASTEXITCODE -ne 0) {
+    throw "Boot Log build failed"
+}
+
+Write-Host ""
+Write-Host "[10/10] Boot Log build complete."
 Write-Host ""
 Write-Host "========================================"
 Write-Host " Userspace build complete!"
@@ -204,4 +250,10 @@ Write-Host "  $ProjectRoot\user\control\ControlPanel"
 Write-Host ""
 Write-Host "System Info:"
 Write-Host "  $ProjectRoot\user\sysinfo\SystemInfo"
+Write-Host ""
+Write-Host "USB Debug:"
+Write-Host "  $ProjectRoot\user\usbdebug\UsbDebug"
+Write-Host ""
+Write-Host "Boot Log:"
+Write-Host "  $ProjectRoot\user\bootlog\BootLog"
 Write-Host ""

@@ -59,6 +59,10 @@ const SCSI_INQUIRY: u8 = 0x12;
 const SCSI_READ_CAPACITY_10: u8 = 0x25;
 const SCSI_READ_10: u8 = 0x28;
 const SCSI_WRITE_10: u8 = 0x2A;
+const SCSI_READ_CAPACITY_16: u8 = 0x9E;
+
+/// Class-specific Bulk-Only Mass Storage Reset (BOT 3.1).
+const BOT_RESET_REQUEST: u8 = 0xFF;
 
 // ============================================================
 // Interface descriptor
@@ -243,6 +247,11 @@ impl MscDevice {
 
         if !device.probe(xhci) {
             serial::write_str("USB: mass storage probe failed\n");
+
+            crate::usb::log_storage_error(
+                "mass storage probe failed: TEST UNIT READY / INQUIRY / READ CAPACITY",
+            );
+
             return None;
         }
 
@@ -321,13 +330,66 @@ impl MscDevice {
 
         // A READ CAPACITY(10) of 0xFFFFFFFF means "ask again with (16)".
         if last_lba == u32::MAX {
-            serial::write_str("USB: mass storage capacity needs READ CAPACITY(16)\n");
-            return false;
+            return self.read_capacity_16(xhci);
         }
 
         self.block_count = last_lba as u64 + 1;
         self.block_size = block_size;
 
+        self.log_geometry();
+
+        true
+    }
+
+    /// READ CAPACITY(16) for media larger than 2 TiB, where the (10) form
+    /// saturates at 0xFFFFFFFF.
+    fn read_capacity_16(&mut self, xhci: &mut Xhci) -> bool {
+        let mut cdb = [0u8; 16];
+        cdb[0] = SCSI_READ_CAPACITY_16;
+        cdb[1] = 0x10; // SERVICE ACTION(16) = READ CAPACITY(16).
+        cdb[13] = 32; // Allocation length: the full 32-byte parameter data.
+
+        let Ok(actual) = self.command(xhci, &cdb, 32, true) else {
+            return false;
+        };
+
+        if actual < 32 {
+            return false;
+        }
+
+        let mut data = [0u8; 32];
+        self.data.read_bytes(0, &mut data);
+
+        let last_lba = u64::from_be_bytes([
+            data[0], data[1], data[2], data[3], data[4], data[5], data[6], data[7],
+        ]);
+        let block_size =
+            u32::from_be_bytes([data[8], data[9], data[10], data[11]]);
+
+        self.block_count = last_lba.saturating_add(1);
+        self.block_size = block_size;
+
+        self.log_geometry();
+
+        true
+    }
+
+    /// INQUIRY vendor string.
+    pub fn vendor(&self) -> &str {
+        &self.vendor
+    }
+
+    /// INQUIRY product string.
+    pub fn product(&self) -> &str {
+        &self.product
+    }
+
+    /// Logical block size reported by READ CAPACITY.
+    pub fn block_size(&self) -> u32 {
+        self.block_size
+    }
+
+    fn log_geometry(&self) {
         serial::write_str("USB: mass storage ");
         serial::write_str(&self.vendor);
         serial::write_str(" ");
@@ -337,8 +399,6 @@ impl MscDevice {
         serial::write_str(" block_size=");
         serial::write_usize(self.block_size as usize);
         serial::write_str("\n");
-
-        true
     }
 
     fn request_sense(&mut self, xhci: &mut Xhci) {
@@ -498,6 +558,10 @@ impl MscDevice {
         if signature != CSW_SIGNATURE || tag != self.tag {
             serial::write_str("USB: mass storage bad CSW\n");
 
+            crate::usb::log_storage_error(
+                "BOT: invalid command status wrapper (bad signature or tag)",
+            );
+
             let error = Error::Transfer(0);
             self.recover(xhci, error);
 
@@ -508,6 +572,13 @@ impl MscDevice {
             // 1: command failed, 2: phase error. Both need reset recovery
             // before the next command.
             let error = Error::Transfer(status);
+
+            crate::usb::log_storage_error(if status == 1 {
+                "BOT: SCSI command failed (CSW status 1)"
+            } else {
+                "BOT: SCSI phase error (CSW status 2)"
+            });
+
             self.recover(xhci, error);
 
             return Err(error);
@@ -545,13 +616,34 @@ impl MscDevice {
         }
     }
 
-    /// Reset recovery (BOT 5.3.4): clear the halt condition on both pipes,
-    /// reset the endpoints and rewind their rings.
+    /// Reset recovery (BOT 5.3.4).
+    ///
+    /// The order is fixed by the specification: issue the class-specific
+    /// Bulk-Only Mass Storage Reset to the interface, then clear the halt
+    /// condition on both bulk pipes. The xHCI endpoint reset/rewind is done
+    /// between the two so the host-side rings match the device.
     fn recover(&mut self, xhci: &mut Xhci, error: Error) {
         serial::write_str("USB: mass storage command failed: ");
         serial::write_str(error.name());
         serial::write_str("\n");
 
+        crate::usb::log_storage_error_line(
+            "BOT: transfer failed",
+            error.name(),
+        );
+
+        // 1. Bulk-Only Mass Storage Reset: class request to the interface.
+        let reset = device::setup(
+            0x21,
+            BOT_RESET_REQUEST,
+            0,
+            self.interface as u16,
+            0,
+        );
+        let _ = xhci.control(self.slot, reset, None);
+
+        // 2. Reset the controller-side endpoints and rewind their rings so
+        //    the host and device start a new bulk transaction at DATA0.
         let in_dci = self.in_dci;
         let out_dci = self.out_dci;
 
@@ -565,8 +657,9 @@ impl MscDevice {
             let _ = xhci.recover_endpoint(self.slot, dci, ring);
         }
 
+        // 3. CLEAR_FEATURE(ENDPOINT_HALT) on both endpoints resets the
+        //    device-side data toggle.
         for address in [self.in_address, self.out_address] {
-            // CLEAR_FEATURE(ENDPOINT_HALT) resets the device-side data toggle.
             let request = device::setup(0x02, 0x01, 0, address as u16, 0);
             let _ = xhci.control(self.slot, request, None);
         }

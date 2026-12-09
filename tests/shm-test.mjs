@@ -111,7 +111,7 @@ const START_MENU_WIDTH = 190;
 const START_MENU_SIDEBAR_WIDTH = 24;
 const START_MENU_PADDING = 5;
 const START_MENU_ITEM_HEIGHT = 34;
-const START_MENU_HEIGHT = START_MENU_PADDING * 2 + START_MENU_ITEM_HEIGHT * 7;
+const START_MENU_HEIGHT = START_MENU_PADDING * 2 + START_MENU_ITEM_HEIGHT * 9;
 
 
 // Where the first typed character is drawn by the terminal:
@@ -1061,10 +1061,37 @@ async function main() {
                 Math.floor(START_MENU_ITEM_HEIGHT / 2),
         });
 
+        // A click can be lost while the compositor redraws, and the Start
+        // button toggles: a lost press followed by a blind second click
+        // closes the menu the test expects to be open. Check the banner
+        // after every press and press again until the menu is really up.
+        const startMenuIsOpen = async () => {
+            const frame = await capture(qmp, 'start-menu-probe.ppm');
+
+            return (
+                countPixels(
+                    frame,
+                    {
+                        x: startMenuX + 2,
+                        y: startMenuY + 40,
+                        width: START_MENU_SIDEBAR_WIDTH,
+                        height: START_MENU_HEIGHT - 44,
+                    },
+                    (pixel) => pixel[2] > 150 && pixel[0] < 40 && pixel[1] < 160,
+                ) > 800
+            );
+        };
+
         const openStartMenu = async () => {
-            await moveTo(startButtonCenter.x, startButtonCenter.y);
-            await clickLeft();
-            await sleep(700);
+            for (let attempt = 0; attempt < 4; attempt += 1) {
+                await moveTo(startButtonCenter.x, startButtonCenter.y);
+                await clickLeft();
+                await sleep(700);
+
+                if (await startMenuIsOpen()) {
+                    return;
+                }
+            }
         };
 
         // Windows 98 always shows the button glyphs.
@@ -1730,19 +1757,25 @@ async function main() {
 
         const isPiece = (pixel) => TETRIS_PIECES.some((color) => closeTo(pixel, color, 20));
 
-        await openStartMenu();
-        await moveTo(startMenuItemCenter(3).x, startMenuItemCenter(3).y);
-        await sleep(200);
-        await clickLeft();
+        // The press that follows a title bar drag can be lost, so the
+        // menu sequence is retried until the board appears.
+        let tetrisFrame = { matched: false };
 
-        const tetrisFrame = await pollFrame(
-            qmp,
-            'tetris.ppm',
-            (frame) =>
-                countPixels(frame, TETRIS_BOARD, isBoardFace) > 20_000 &&
-                countPixels(frame, TETRIS_BOARD, isPiece) > 300,
-            25_000,
-        );
+        for (let attempt = 0; attempt < 3 && !tetrisFrame.matched; attempt += 1) {
+            await openStartMenu();
+            await moveTo(startMenuItemCenter(3).x, startMenuItemCenter(3).y);
+            await sleep(200);
+            await clickLeft();
+
+            tetrisFrame = await pollFrame(
+                qmp,
+                'tetris.ppm',
+                (frame) =>
+                    countPixels(frame, TETRIS_BOARD, isBoardFace) > 20_000 &&
+                    countPixels(frame, TETRIS_BOARD, isPiece) > 300,
+                10_000,
+            );
+        }
 
         check(
             'Start menu opens Tetris with a piece on the board',

@@ -29,7 +29,9 @@ pub mod pci;
 pub mod report;
 pub mod xhci;
 
+use alloc::string::String;
 use alloc::vec::Vec;
+use core::fmt::Write as _;
 use core::sync::atomic::{AtomicBool, Ordering};
 
 use spin::Mutex;
@@ -62,6 +64,61 @@ struct UsbState {
 
 static USB_STATE: Mutex<Option<UsbState>> = Mutex::new(None);
 static INITIALIZED: AtomicBool = AtomicBool::new(false);
+
+// ============================================================
+// Storage error log
+// ============================================================
+//
+// Every bulk-only transport and SCSI failure is kept here so the USB
+// debug application can show what went wrong during this boot. The
+// serial log already carries the same lines; this copy exists because
+// userspace cannot read the serial port.
+
+/// Longest retained error text.
+const STORAGE_ERROR_CAPACITY: usize = 8 * 1024;
+
+static STORAGE_ERRORS: Mutex<Option<String>> = Mutex::new(None);
+
+fn append_storage_error(line: &str) {
+    let mut guard = STORAGE_ERRORS.lock();
+
+    let log = guard.get_or_insert_with(String::new);
+
+    // Keep the newest lines when the log would grow past its bound.
+    if log.len() + line.len() + 1 > STORAGE_ERROR_CAPACITY {
+        let excess = log.len() + line.len() + 1 - STORAGE_ERROR_CAPACITY;
+
+        let cut = log
+            .char_indices()
+            .map(|(index, _)| index)
+            .find(|index| *index >= excess)
+            .unwrap_or(log.len());
+
+        log.drain(..cut);
+    }
+
+    log.push_str(line);
+    log.push('\n');
+}
+
+/// Record one USB mass storage error.
+pub fn log_storage_error(message: &str) {
+    append_storage_error(message);
+}
+
+/// Record one USB mass storage error with a detail from the driver.
+pub fn log_storage_error_line(prefix: &str, detail: &str) {
+    let line = alloc::format!("{}: {}", prefix, detail);
+
+    append_storage_error(&line);
+}
+
+/// Record why a mass storage device could not be used.
+pub fn log_storage_unsupported(reason: &str) {
+    let line = alloc::format!("mass storage unsupported: {}", reason);
+
+    append_storage_error(&line);
+}
 
 // ============================================================
 // Initialization
@@ -234,6 +291,147 @@ pub fn write_sectors(lba: u64, data: &[u8]) -> bool {
     }
 
     false
+}
+
+// ============================================================
+// Diagnostic report
+// ============================================================
+
+/// Write a text report of every USB mass storage drive, its filesystem,
+/// whether the OS supports it, and the storage errors of this boot.
+///
+/// Returns the number of bytes written, cut on a line boundary when the
+/// buffer is too small for the whole report.
+pub fn storage_report(buffer: &mut [u8]) -> usize {
+    let mut report = String::new();
+
+    let _ = writeln!(report, "USB MASS STORAGE REPORT");
+    let _ = writeln!(report, "=====================");
+
+    // --------------------------------------------------------
+    // Drives. The USB lock is held only while the device list is read.
+    // --------------------------------------------------------
+
+    let mut drives = 0usize;
+    let mut controllers = 0usize;
+
+    {
+        let guard = USB_STATE.lock();
+
+        if let Some(state) = guard.as_ref() {
+            controllers = state.controllers.len();
+
+            let mut index = 0usize;
+
+            for controller in state.controllers.iter() {
+                for device in controller.storage.iter() {
+                    index += 1;
+                    drives += 1;
+
+                    let _ = writeln!(report, "");
+                    let _ = writeln!(report, "DRIVE {}", index);
+                    let _ = writeln!(report, "  port      = {}", device.port);
+                    let _ = writeln!(report, "  route     = 0x{:X}", device.route);
+                    let _ = writeln!(report, "  vendor    = {}", device.vendor());
+                    let _ = writeln!(report, "  product   = {}", device.product());
+                    let _ = writeln!(report, "  blocks    = 0x{:X}", device.block_count);
+                    let _ = writeln!(report, "  block size= {} bytes", device.block_size());
+                    let _ = writeln!(
+                        report,
+                        "  size      = {} MiB",
+                        device
+                            .block_count
+                            .saturating_mul(device.block_size() as u64)
+                            / (1024 * 1024)
+                    );
+                    let _ = writeln!(report, "  protocol  = BOT / SCSI (bulk-only)");
+                }
+            }
+        }
+    }
+
+    let _ = writeln!(report, "");
+    let _ = writeln!(report, "xHCI controllers = {}", controllers);
+    let _ = writeln!(report, "storage drives   = {}", drives);
+
+    // --------------------------------------------------------
+    // Filesystem
+    // --------------------------------------------------------
+
+    let volume = crate::fs::usb_volume_info();
+
+    let _ = writeln!(report, "");
+    let _ = writeln!(report, "FILESYSTEM");
+
+    match volume.as_ref() {
+        Some(info) => {
+            let _ = writeln!(report, "  mounted  = yes");
+            let _ = writeln!(report, "  type     = {}", info.fat_type);
+            let _ = writeln!(report, "  base LBA = 0x{:X}", info.base_lba);
+        }
+
+        None => {
+            let _ = writeln!(report, "  mounted  = no");
+            let _ = writeln!(report, "  type     = none (no FAT volume found)");
+        }
+    }
+
+    // --------------------------------------------------------
+    // Verdict
+    // --------------------------------------------------------
+
+    let _ = writeln!(report, "");
+
+    if drives == 0 {
+        let _ = writeln!(report, "RESULT: no USB mass storage drive attached");
+    } else if volume.is_some() {
+        let _ = writeln!(report, "RESULT: {} drive(s) SUPPORTED, USB: is mounted", drives);
+    } else {
+        let _ = writeln!(
+            report,
+            "RESULT: {} drive(s) found, UNSUPPORTED (no readable FAT volume)",
+            drives
+        );
+    }
+
+    // --------------------------------------------------------
+    // Errors
+    // --------------------------------------------------------
+
+    let _ = writeln!(report, "");
+    let _ = writeln!(report, "BOT / SCSI / MASS STORAGE ERRORS");
+
+    let errors = STORAGE_ERRORS.lock().clone().unwrap_or_default();
+
+    if errors.is_empty() {
+        let _ = writeln!(report, "  none this boot");
+    } else {
+        for line in errors.lines() {
+            let _ = writeln!(report, "  {}", line);
+        }
+    }
+
+    let bytes = report.as_bytes();
+
+    let count = truncate_on_line(bytes, buffer.len());
+
+    buffer[..count].copy_from_slice(&bytes[..count]);
+
+    count
+}
+
+/// Length of the longest prefix of `bytes` that fits in `limit` and ends
+/// on a line boundary.
+fn truncate_on_line(bytes: &[u8], limit: usize) -> usize {
+    if bytes.len() <= limit {
+        return bytes.len();
+    }
+
+    match bytes[..limit].iter().rposition(|byte| *byte == b'\n') {
+        Some(position) => position + 1,
+
+        None => limit,
+    }
 }
 
 impl UsbState {

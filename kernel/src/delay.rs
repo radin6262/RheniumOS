@@ -14,7 +14,10 @@ pub fn init() {
 
 /// Measures the TSC frequency using multiple methods.
 ///
-/// Prioritizes CPUID leaf 0x15 (instant and accurate on modern CPUs) over PIT.
+/// 1. CPUID leaf 0x15 (instant and accurate on Intel).
+/// 2. A timed countdown on 8254 channel 0 (portable, no channel 2 needed).
+/// 3. CPUID leaf 0x16 base frequency (MHz).
+/// 4. A conservative 3 GHz guess.
 unsafe fn calibrate_tsc() -> u64 {
     crate::serial::write_str("TSC: calibrating...\n");
 
@@ -27,8 +30,10 @@ unsafe fn calibrate_tsc() -> u64 {
         let res = core::arch::x86_64::__cpuid(0x15);
 
         if res.eax > 0 && res.ebx > 0 && res.ecx > 0 {
-            let mhz =
-                (res.ecx as u64 * res.ebx as u64 / res.eax as u64) / 1_000_000;
+            let hz = (res.ecx as u64)
+                .saturating_mul(res.ebx as u64)
+                / res.eax as u64;
+            let mhz = hz / 1_000_000;
 
             if mhz > 0 {
                 crate::serial::write_str(
@@ -41,51 +46,115 @@ unsafe fn calibrate_tsc() -> u64 {
         }
     }
 
+    // Method 2: measure against PIT channel 0. Modern laptops may not have
+    // a physical 8254, but the chipset still emulates channel 0 for the
+    // legacy timer. Channel 2 (and port 0x61) is not used here.
+    if let Some(mhz) = calibrate_tsc_pit() {
+        crate::serial::write_str(
+            "TSC: calibrated via PIT channel 0: ",
+        );
+        crate::serial::write_hex(mhz);
+        crate::serial::write_str(" MHz\n");
+        return mhz;
+    }
+
+    // Method 3: CPUID Leaf 0x16 reports the base frequency in MHz.
+    if max_leaf >= 0x16 {
+        let res = core::arch::x86_64::__cpuid(0x16);
+        let mhz = res.eax as u64;
+
+        if mhz > 0 {
+            crate::serial::write_str(
+                "TSC: calibrated via CPUID 0x16: ",
+            );
+            crate::serial::write_hex(mhz);
+            crate::serial::write_str(" MHz\n");
+            return mhz;
+        }
+    }
+
     crate::serial::write_str(
         "TSC: WARNING: calibration failed! Using 3GHz default.\n",
     );
     3000
 }
 
-unsafe fn calibrate_tsc_pit() -> u64 {
-    let mut pit_command = Port::<u8>::new(0x43);
-    let mut pit_data = Port::<u8>::new(0x42);
-    let mut system_control = Port::<u8>::new(0x61);
+/// Measure the TSC against a full countdown of 8254 channel 0.
+///
+/// Channel 0 is programmed to mode 0 (interrupt on terminal count) with the
+/// maximum divisor, so the countdown lasts about 55 ms. The counter is read
+/// back through the latch command; no gate/output pin (port 0x61) is needed.
+unsafe fn calibrate_tsc_pit() -> Option<u64> {
+    const PIT_FREQUENCY: u64 = 1_193_182;
 
-    let gate_bits = system_control.read();
+    let mut command = Port::<u8>::new(0x43);
+    let mut channel0 = Port::<u8>::new(0x40);
 
-    if gate_bits == 0xFF {
-        return 0;
-    }
+    let divisor: u16 = 0xFFFF;
 
-    let pit_ticks = 11932u16;
+    // Channel 0, access lobyte/hibyte, mode 0, binary.
+    command.write(0x30);
+    channel0.write((divisor & 0xFF) as u8);
+    channel0.write((divisor >> 8) as u8);
 
-    pit_command.write(0xB0);
-    pit_data.write((pit_ticks & 0xFF) as u8);
-    pit_data.write((pit_ticks >> 8) as u8);
+    let start = core::arch::x86_64::_rdtsc();
 
-    system_control.write((gate_bits & 0xFD) | 0x01);
+    let mut previous = divisor;
+    let mut guard = 0u64;
+    let mut finished = false;
 
-    let start_tsc = core::arch::x86_64::_rdtsc();
+    loop {
+        // Counter Latch Command: latch channel 0, then read low then high.
+        command.write(0x00);
 
-    let mut timeout = 100_000_000u32;
+        let low = channel0.read() as u16;
+        let high = channel0.read() as u16;
+        let count = low | (high << 8);
 
-    while (system_control.read() & 0x20) == 0 && timeout > 0 {
-        timeout -= 1;
+        // Mode 0 stops at zero and then rolls over to the divisor.
+        if count == 0 || count > previous {
+            finished = true;
+            break;
+        }
+
+        previous = count;
+
+        guard += 1;
+
+        if guard > 50_000_000 {
+            break;
+        }
+
         core::hint::spin_loop();
     }
 
-    let end_tsc = core::arch::x86_64::_rdtsc();
+    let end = core::arch::x86_64::_rdtsc();
 
-    system_control.write(gate_bits);
+    // Restore the rate the periodic kernel tick expects.
+    crate::timer::init();
 
-    let elapsed_tsc = end_tsc.wrapping_sub(start_tsc);
-
-    if elapsed_tsc < 100_000 || timeout == 0 {
-        return 0;
+    if !finished {
+        return None;
     }
 
-    elapsed_tsc / 10_000
+    let elapsed_tsc = end.wrapping_sub(start);
+
+    // A full divisor countdown is divisor / PIT_FREQUENCY seconds.
+    let elapsed_us = (divisor as u64)
+        .saturating_mul(1_000_000)
+        / PIT_FREQUENCY;
+
+    if elapsed_us == 0 || elapsed_tsc < 100_000 {
+        return None;
+    }
+
+    let mhz = elapsed_tsc / elapsed_us;
+
+    if mhz == 0 {
+        None
+    } else {
+        Some(mhz)
+    }
 }
 
 #[inline(always)]
