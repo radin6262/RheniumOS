@@ -1,0 +1,19 @@
+[package]
+name = "UsbDebug"
+version = "0.1.0"
+edition = "2024"
+
+[workspace]
+
+[dependencies]
+rhenium-abi = { path = "../../abi" }
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
+
+[[bin]]
+name = "UsbDebug"
+path = "src/main.rs"

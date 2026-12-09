@@ -137,7 +137,7 @@ const FOLDER_LIGHT: u32 = 0xFFE9A3;
 const FOLDER_DARK: u32 = 0x8A6D00;
 
 /// Programs listed in the Start menu, top to bottom.
-pub const START_MENU_ITEMS: [&str; 7] = [
+pub const START_MENU_ITEMS: [&str; 9] = [
     "Terminal",
     "File Explorer",
     "Notepad",
@@ -145,6 +145,8 @@ pub const START_MENU_ITEMS: [&str; 7] = [
     "Pictures",
     "Control Panel",
     "System Info",
+    "USB Debug",
+    "Boot Log",
 ];
 
 // ============================================================
@@ -1733,8 +1735,171 @@ fn draw_menu_icon(
 
         5 => draw_control_panel_icon(surface, x, y),
 
-        _ => draw_system_info_icon(surface, x, y),
+        6 => draw_system_info_icon(surface, x, y),
+
+        7 => draw_usb_icon(surface, x, y),
+
+        _ => draw_boot_log_icon(surface, x, y),
     }
+}
+
+/// A USB plug, standing in for the USB Debug application.
+fn draw_usb_icon(
+    surface: &mut Surface,
+    x: i64,
+    y: i64,
+) {
+    // Cable.
+    surface.rect(
+        x + 9,
+        y + 8,
+        8,
+        4,
+        0x505060,
+        0xFF,
+    );
+
+    // Plug body.
+    surface.rect(
+        x + 3,
+        y + 6,
+        8,
+        8,
+        0xD8D8E4,
+        0xFF,
+    );
+
+    draw_bevel(
+        surface,
+        x + 3,
+        y + 6,
+        8,
+        8,
+        true,
+    );
+
+    // Two contacts.
+    surface.rect(
+        x + 5,
+        y + 8,
+        2,
+        4,
+        0x202020,
+        0xFF,
+    );
+
+    surface.rect(
+        x + 9,
+        y + 8,
+        2,
+        4,
+        0x202020,
+        0xFF,
+    );
+
+    // Connector tail.
+    surface.rect(
+        x + 14,
+        y + 9,
+        8,
+        2,
+        0x9090A0,
+        0xFF,
+    );
+
+    surface.rect(
+        x + 20,
+        y + 6,
+        4,
+        8,
+        0x505060,
+        0xFF,
+    );
+
+    // Status lights.
+    surface.rect(
+        x + 5,
+        y + 17,
+        3,
+        3,
+        0x30C040,
+        0xFF,
+    );
+
+    surface.rect(
+        x + 10,
+        y + 17,
+        3,
+        3,
+        0xE0B020,
+        0xFF,
+    );
+
+    surface.rect(
+        x + 15,
+        y + 17,
+        3,
+        3,
+        0xE04848,
+        0xFF,
+    );
+}
+
+/// A lined page with a scroll bar, standing in for the Boot Log.
+fn draw_boot_log_icon(
+    surface: &mut Surface,
+    x: i64,
+    y: i64,
+) {
+    // Page.
+    surface.rect(
+        x + 3,
+        y + 2,
+        17,
+        22,
+        0xF0F0F4,
+        0xFF,
+    );
+
+    draw_bevel(
+        surface,
+        x + 3,
+        y + 2,
+        17,
+        22,
+        true,
+    );
+
+    // Text lines.
+    for row in 0..6 {
+        surface.rect(
+            x + 6,
+            y + 5 + row * 3,
+            10,
+            1,
+            0x505060,
+            0xFF,
+        );
+    }
+
+    // Scroll bar.
+    surface.rect(
+        x + 22,
+        y + 2,
+        3,
+        22,
+        0xD8D8E4,
+        0xFF,
+    );
+
+    surface.rect(
+        x + 22,
+        y + 4,
+        3,
+        9,
+        0x2A5BD7,
+        0xFF,
+    );
 }
 
 /// A monitor showing an information mark, standing in for the

@@ -86,6 +86,17 @@ pub const SYS_UPTIME: u64 = 204;
 // next build.
 pub const SYS_FS_WRITE: u64 = 205;
 
+// Copies the serial log of this boot into the user buffer.
+// rdi, rsi = buffer, length
+// Returns the number of bytes written.
+pub const SYS_BOOT_LOG: u64 = 206;
+
+// Writes a text report of every USB mass storage drive, its filesystem
+// and the bulk-only transport / SCSI errors recorded this boot.
+// rdi, rsi = buffer, length
+// Returns the number of bytes written.
+pub const SYS_USB_REPORT: u64 = 207;
+
 /// Longest window title the compositor stores.
 const MAX_WINDOW_TITLE_LENGTH: usize = 64;
 
@@ -500,6 +511,10 @@ extern "C" fn rhenium_syscall_dispatch(
         SYS_FS_LIST_DIR => syscall_fs_list_dir(frame),
 
         SYS_FS_WRITE => syscall_fs_write(frame),
+
+        SYS_BOOT_LOG => syscall_boot_log(frame),
+
+        SYS_USB_REPORT => syscall_usb_report(frame),
 
         SYS_WINDOW_ORIGIN => syscall_window_origin(frame),
 
@@ -1815,6 +1830,78 @@ fn syscall_fs_write(frame: &SyscallFrame) -> u64 {
             u64::MAX
         }
     }
+}
+
+// ============================================================
+// SYS_BOOT_LOG (#206)
+// rdi = buffer pointer
+// rsi = buffer length
+// ============================================================
+
+fn syscall_boot_log(frame: &SyscallFrame) -> u64 {
+    let address = frame.rdi;
+
+    let Ok(length) = usize::try_from(frame.rsi) else {
+        return u64::MAX;
+    };
+
+    if length == 0 {
+        return 0;
+    }
+
+    if !unsafe {
+        crate::memory::validate_user_range(
+            crate::memory::current_level_4_frame(),
+            address,
+            length,
+            true,
+        )
+    } {
+        crate::serial::write_str("SYS_BOOT_LOG: invalid user buffer\n");
+
+        return u64::MAX;
+    }
+
+    let buffer =
+        unsafe { core::slice::from_raw_parts_mut(address as *mut u8, length) };
+
+    crate::serial::boot_log(buffer) as u64
+}
+
+// ============================================================
+// SYS_USB_REPORT (#207)
+// rdi = buffer pointer
+// rsi = buffer length
+// ============================================================
+
+fn syscall_usb_report(frame: &SyscallFrame) -> u64 {
+    let address = frame.rdi;
+
+    let Ok(length) = usize::try_from(frame.rsi) else {
+        return u64::MAX;
+    };
+
+    if length == 0 {
+        return 0;
+    }
+
+    if !unsafe {
+        crate::memory::validate_user_range(
+            crate::memory::current_level_4_frame(),
+            address,
+            length,
+            true,
+        )
+    } {
+        crate::serial::write_str("SYS_USB_REPORT: invalid user buffer\n");
+
+        return u64::MAX;
+    }
+
+    let buffer =
+        unsafe { core::slice::from_raw_parts_mut(address as *mut u8, length) };
+
+    crate::usb::storage_report(buffer) as u64
 }
 
 // ============================================================

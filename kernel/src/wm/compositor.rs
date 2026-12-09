@@ -100,6 +100,10 @@ pub enum LaunchRequest {
     ControlPanel,
 
     SystemInfo,
+
+    UsbDebug,
+
+    BootLog,
 }
 
 /// An in-progress title bar drag.
@@ -937,6 +941,10 @@ impl Compositor {
 
                 6 => LaunchRequest::SystemInfo,
 
+                7 => LaunchRequest::UsbDebug,
+
+                8 => LaunchRequest::BootLog,
+
                 _ => return,
             };
 
@@ -955,6 +963,10 @@ impl Compositor {
                 LaunchRequest::ControlPanel => "Control Panel",
 
                 LaunchRequest::SystemInfo => "System Info",
+
+                LaunchRequest::UsbDebug => "USB Debug",
+
+                LaunchRequest::BootLog => "Boot Log",
             };
 
         if !self.reveal_window_by_title(

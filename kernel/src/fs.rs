@@ -366,6 +366,36 @@ impl core::ops::Deref for UsbVolume {
 
 static USB_VOLUME: Mutex<Option<UsbVolume>> = Mutex::new(None);
 
+/// First sector of the mounted USB volume (0 for a superfloppy).
+static USB_VOLUME_BASE: core::sync::atomic::AtomicU64 =
+    core::sync::atomic::AtomicU64::new(0);
+
+/// What the USB volume mount found, for the USB debug report.
+pub struct UsbVolumeInfo {
+    /// FAT type the volume was mounted as.
+    pub fat_type: &'static str,
+    /// Logical sector of the volume on the drive.
+    pub base_lba: u64,
+}
+
+/// The mounted USB volume, or `None` when no stick carries a FAT volume.
+pub fn usb_volume_info() -> Option<UsbVolumeInfo> {
+    let guard = USB_VOLUME.lock();
+
+    let filesystem = guard.as_ref()?;
+
+    let fat_type = match filesystem.fat_type() {
+        fatfs::FatType::Fat12 => "FAT12",
+        fatfs::FatType::Fat16 => "FAT16",
+        fatfs::FatType::Fat32 => "FAT32",
+    };
+
+    Some(UsbVolumeInfo {
+        fat_type,
+        base_lba: USB_VOLUME_BASE.load(core::sync::atomic::Ordering::Relaxed),
+    })
+}
+
 /// Prefix that routes a path to the USB volume instead of the boot volume.
 const USB_PREFIXES: [&str; 4] = ["USB:", "usb:", "USB/", "usb/"];
 
@@ -512,6 +542,9 @@ pub fn mount_usb() -> bool {
 
     if !usb::read_sectors(0, 1, &mut sector) {
         serial::write_str("FS: USB drive does not answer sector reads\n");
+
+        usb::log_storage_error("FS: USB drive does not answer sector reads");
+
         return false;
     }
 
@@ -558,6 +591,9 @@ pub fn mount_usb() -> bool {
 
         if base == 0 {
             serial::write_str("FS: USB drive holds no FAT volume\n");
+
+            usb::log_storage_error("FS: USB drive holds no FAT volume");
+
             return false;
         }
     }
@@ -572,6 +608,9 @@ pub fn mount_usb() -> bool {
             serial::write_str("FS: USB mount failed: ");
             serial::write_str(&alloc::format!("{:?}", error));
             serial::write_str("\n");
+
+            usb::log_storage_error("FS: USB FAT mount failed");
+
             return false;
         }
     };
@@ -614,6 +653,8 @@ pub fn mount_usb() -> bool {
         serial::write_usize(count);
         serial::write_str("\n");
     }
+
+    USB_VOLUME_BASE.store(base, core::sync::atomic::Ordering::Relaxed);
 
     *USB_VOLUME.lock() = Some(UsbVolume(filesystem));
 

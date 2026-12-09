@@ -2,7 +2,8 @@ use alloc::borrow::ToOwned;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use core::cell::UnsafeCell;
+use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use spin::Mutex;
 use x86_64::instructions::port::Port;
@@ -10,6 +11,116 @@ use x86_64::instructions::port::Port;
 use crate::graphics::Color;
 
 const COM1: u16 = 0x3F8;
+
+// ============================================================
+// Boot log ring buffer
+// ============================================================
+//
+// The kernel is single threaded. An interrupt may log while the main
+// thread is logging, so the byte writes race with each other; the ring
+// bookkeeping uses atomics and no lock, which keeps the logger callable
+// from any context and from the earliest boot code.
+
+const BOOT_LOG_CAPACITY: usize = 128 * 1024;
+
+struct BootLog {
+    data: UnsafeCell<[u8; BOOT_LOG_CAPACITY]>,
+    /// Index one past the newest byte.
+    head: AtomicUsize,
+    /// Number of valid bytes, capped at the capacity.
+    length: AtomicUsize,
+}
+
+// The atomics above are the only shared state the ring exposes, and the
+// kernel is single threaded, so this is sound in the same way as the
+// other static buffers in this file.
+unsafe impl Sync for BootLog {}
+
+impl BootLog {
+    const fn new() -> Self {
+        Self {
+            data: UnsafeCell::new([0; BOOT_LOG_CAPACITY]),
+            head: AtomicUsize::new(0),
+            length: AtomicUsize::new(0),
+        }
+    }
+
+    fn push(&self, byte: u8) {
+        let index = self.head.load(Ordering::Relaxed) % BOOT_LOG_CAPACITY;
+
+        unsafe {
+            (*self.data.get())[index] = byte;
+        }
+
+        self.head.store(index + 1, Ordering::Release);
+
+        let length = self.length.load(Ordering::Relaxed);
+
+        if length < BOOT_LOG_CAPACITY {
+            self.length.store(length + 1, Ordering::Release);
+        }
+    }
+
+    /// Copy the newest bytes into `out` in chronological order, leaving
+    /// out the carriage returns the serial writer inserts before a line
+    /// feed. Returns the number of bytes written.
+    fn copy(&self, out: &mut [u8]) -> usize {
+        let length = self.length.load(Ordering::Acquire).min(BOOT_LOG_CAPACITY);
+
+        if length == 0 || out.is_empty() {
+            return 0;
+        }
+
+        let head = self.head.load(Ordering::Acquire);
+        let start = (head + BOOT_LOG_CAPACITY - length) % BOOT_LOG_CAPACITY;
+
+        let data = unsafe { &*self.data.get() };
+
+        // Pass 1: count the bytes that fit, newest suffix first when the
+        // destination is smaller than the log.
+        let mut total = 0usize;
+
+        for index in 0..length {
+            if data[(start + index) % BOOT_LOG_CAPACITY] != b'\r' {
+                total += 1;
+            }
+        }
+
+        let mut skip = total.saturating_sub(out.len());
+
+        // Pass 2: take the newest suffix that fits.
+        let mut written = 0usize;
+
+        for index in 0..length {
+            let byte = data[(start + index) % BOOT_LOG_CAPACITY];
+
+            if byte == b'\r' {
+                continue;
+            }
+
+            if skip > 0 {
+                skip -= 1;
+                continue;
+            }
+
+            if written == out.len() {
+                break;
+            }
+
+            out[written] = byte;
+            written += 1;
+        }
+
+        written
+    }
+}
+
+static BOOT_LOG: BootLog = BootLog::new();
+
+/// Copy the log of this boot into `buffer` and return its length.
+pub fn boot_log(buffer: &mut [u8]) -> usize {
+    BOOT_LOG.copy(buffer)
+}
 
 // ============================================================
 // Screen logging
@@ -140,6 +251,17 @@ pub fn write_byte(byte: u8) {
 
         port.write(byte);
     }
+
+    // --------------------------------------------------------
+    // Boot log.
+    //
+    // Every byte the kernel logs is kept in memory, so the Boot Log
+    // application can show what happened during this boot without a
+    // serial cable. This runs before the heap exists, so the buffer
+    // is a fixed static ring and never allocates.
+    // --------------------------------------------------------
+
+    BOOT_LOG.push(byte);
 }
 
 pub fn write_str(string: &str) {

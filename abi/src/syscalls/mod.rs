@@ -45,6 +45,13 @@ pub const SYS_FS_LIST_DIR: u64 = 202;
 // Creates or replaces a file in the boot volume.
 pub const SYS_FS_WRITE: u64 = 205;
 
+// Copies the serial log of this boot into the caller's buffer.
+pub const SYS_BOOT_LOG: u64 = 206;
+
+// Writes a report of the attached USB mass storage drives, their
+// filesystems, and the storage errors recorded this boot.
+pub const SYS_USB_REPORT: u64 = 207;
+
 // Screen origin of a window, so an application can keep hit-testing
 // its own clicks after the window was dragged.
 pub const SYS_WINDOW_ORIGIN: u64 = 203;
@@ -607,6 +614,69 @@ pub fn fs_write(
         None
     } else {
         Some(result as usize)
+    }
+}
+
+// ============================================================
+// Diagnostics
+// ============================================================
+
+/// Copy the serial log of this boot into `buffer`.
+///
+/// The newest bytes are kept when the log is longer than the buffer.
+/// Returns the number of bytes written.
+#[inline]
+pub fn boot_log(
+    buffer: &mut [u8],
+) -> usize {
+    let result: u64;
+
+    unsafe {
+        asm!(
+            "int 0x80",
+            in("rax") SYS_BOOT_LOG,
+            in("rdi") buffer.as_mut_ptr() as u64,
+            in("rsi") buffer.len() as u64,
+            lateout("rax") result,
+            options(nostack),
+        );
+    }
+
+    if result == u64::MAX {
+        0
+    } else {
+        result as usize
+    }
+}
+
+/// Write the USB storage report into `buffer`.
+///
+/// The report lists every mass storage drive, its block geometry, the
+/// mounted filesystem and a SUPPORTED or UNSUPPORTED verdict, then the
+/// bulk-only transport and SCSI errors recorded this boot.
+///
+/// Returns the number of bytes written.
+#[inline]
+pub fn usb_report(
+    buffer: &mut [u8],
+) -> usize {
+    let result: u64;
+
+    unsafe {
+        asm!(
+            "int 0x80",
+            in("rax") SYS_USB_REPORT,
+            in("rdi") buffer.as_mut_ptr() as u64,
+            in("rsi") buffer.len() as u64,
+            lateout("rax") result,
+            options(nostack),
+        );
+    }
+
+    if result == u64::MAX {
+        0
+    } else {
+        result as usize
     }
 }
 

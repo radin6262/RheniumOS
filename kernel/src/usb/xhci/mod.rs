@@ -1121,9 +1121,11 @@ impl Xhci {
     fn pop_hardware_event(&mut self) -> Option<Trb> {
         let event = self.event.pop()?;
 
-        // Tell the controller that the entry is free (EHB is cleared by
-        // writing the new dequeue pointer with bit 3 zero).
-        self.regs.set_erdp(self.event.erdp());
+        // Advance the dequeue pointer and clear the Event Handler Busy flag.
+        // EHB is RW1C, so it is cleared by writing a one (ERDP_EHB); writing
+        // the bare pointer leaves it set and the controller never signals
+        // the event ring again.
+        self.regs.set_erdp(self.event.erdp() | ERDP_EHB);
 
         Some(event)
     }

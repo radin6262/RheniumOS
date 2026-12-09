@@ -43,6 +43,12 @@ pub static CONTROL_PANEL_ELF: &[u8] =
 pub static SYSTEM_INFO_ELF: &[u8] =
     include_bytes!("../../user/sysinfo/SystemInfo");
 
+pub static USB_DEBUG_ELF: &[u8] =
+    include_bytes!("../../user/usbdebug/UsbDebug");
+
+pub static BOOT_LOG_ELF: &[u8] =
+    include_bytes!("../../user/bootlog/BootLog");
+
 #[unsafe(no_mangle)]
 pub extern "C" fn rhenium_desktop_idle() -> ! {
     crate::serial::write_str("DESKTOP: idle\n");
@@ -121,6 +127,14 @@ pub extern "C" fn rhenium_desktop_idle() -> ! {
 
                     crate::wm::compositor::LaunchRequest::SystemInfo => {
                         ("DESKTOP: launching system info\n", SYSTEM_INFO_ELF)
+                    }
+
+                    crate::wm::compositor::LaunchRequest::UsbDebug => {
+                        ("DESKTOP: launching usb debug\n", USB_DEBUG_ELF)
+                    }
+
+                    crate::wm::compositor::LaunchRequest::BootLog => {
+                        ("DESKTOP: launching boot log\n", BOOT_LOG_ELF)
                     }
                 };
 

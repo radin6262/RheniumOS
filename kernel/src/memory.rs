@@ -341,11 +341,25 @@ unsafe fn init_mapper(
 
 fn identity_map_2m(
     physical: u64,
+    cache: bool,
 ) -> bool {
     let virtual_address =
         VirtAddr::new(
             physical,
         );
+
+    let mut flags =
+        PageTableFlags::PRESENT
+            | PageTableFlags::WRITABLE
+            | PageTableFlags::NO_EXECUTE;
+
+    // DMA memory must be uncached: the xHCI controller reads it from physical
+    // memory, so CPU writes that linger in a write-back cache would never be
+    // seen by the controller. QEMU does not model caches, which is why this
+    // only shows up on real hardware.
+    if !cache {
+        flags |= PageTableFlags::NO_CACHE;
+    }
 
     unsafe {
         let mapper =
@@ -358,8 +372,36 @@ fn identity_map_2m(
                 virtual_address,
             )
         {
-            return mapped.as_u64()
-                == physical;
+            if mapped.as_u64()
+                != physical
+            {
+                return false;
+            }
+
+            // The bootloader may have identity-mapped this page cached.
+            // Re-apply the requested attributes so the DMA region ends up
+            // uncached even then.
+            if !cache {
+                let Ok(page) =
+                    Page::<Size2MiB>
+                    ::from_start_address(
+                        virtual_address,
+                    )
+                else {
+                    return false;
+                };
+
+                if let Ok(flush) =
+                    mapper.update_flags(
+                        page,
+                        flags,
+                    )
+                {
+                    flush.flush();
+                }
+            }
+
+            return true;
         }
 
         let page =
@@ -381,11 +423,6 @@ fn identity_map_2m(
                 .expect(
                     "Rhenium: invalid 2 MiB physical frame",
                 );
-
-        let flags =
-            PageTableFlags::PRESENT
-                | PageTableFlags::WRITABLE
-                | PageTableFlags::NO_EXECUTE;
 
         let mut frame_allocator =
             allocator::PageTableFrameAllocator;
@@ -611,15 +648,17 @@ pub fn init(
     // Identity-map kernel heap + USB DMA
     // ========================================================
 
+    // Kernel heap: cacheable, it is only touched by the CPU.
     let mut physical =
         kernel_heap_start;
 
-    while physical < dma_end {
+    while physical < dma_start {
         if !identity_map_2m(
             physical,
+            true,
         ) {
             panic!(
-                "Rhenium: could not identity-map kernel/DMA memory",
+                "Rhenium: could not identity-map kernel heap",
             );
         }
 
@@ -629,7 +668,28 @@ pub fn init(
                     LARGE_PAGE_SIZE,
                 )
                 .expect(
-                    "Rhenium: kernel/DMA mapping overflow",
+                    "Rhenium: kernel heap mapping overflow",
+                );
+    }
+
+    // USB DMA: uncached, the controller reads it directly from RAM.
+    while physical < dma_end {
+        if !identity_map_2m(
+            physical,
+            false,
+        ) {
+            panic!(
+                "Rhenium: could not identity-map USB DMA memory",
+            );
+        }
+
+        physical =
+            physical
+                .checked_add(
+                    LARGE_PAGE_SIZE,
+                )
+                .expect(
+                    "Rhenium: USB DMA mapping overflow",
                 );
     }
 }

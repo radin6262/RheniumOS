@@ -61,6 +61,11 @@ pub const IR_ERSTSZ: usize = 0x08;
 pub const IR_ERSTBA: usize = 0x10;
 pub const IR_ERDP: usize = 0x18;
 
+/// ERDP bit 3: Event Handler Busy. RW1C, so software clears it by writing
+/// a one. Leaving it set blocks interrupt delivery and breaks the event
+/// handler handshake the controller expects.
+pub const ERDP_EHB: u64 = 1 << 3;
+
 // ============================================================
 // USBCMD bits
 // ============================================================
